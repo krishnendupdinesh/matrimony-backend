@@ -14,18 +14,26 @@ export function validateEnv() {
   const missing = REQUIRED_VARS.filter((name) => !process.env[name] || !process.env[name].trim());
   if (missing.length > 0) {
     console.error(`Missing required environment variables: ${missing.join(", ")}`);
-    console.error("Copy .env.example to .env and fill in the required values.");
+    console.error("Set them in your host environment (e.g. Render dashboard) or in a local .env file.");
     process.exit(1);
   }
 }
 
 const isProduction = process.env.NODE_ENV === "production";
 
+// Parse FRONTEND_ORIGIN as a single origin or a comma-separated list, trimmed without trailing slashes.
+const rawFrontendOrigin = process.env.FRONTEND_ORIGIN || "http://localhost:3000";
+const allowedOrigins = rawFrontendOrigin
+  .split(",")
+  .map((origin) => origin.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+
 export const env = {
   NODE_ENV: process.env.NODE_ENV || "development",
   isProduction,
   PORT: Number(process.env.PORT || 5000),
-  FRONTEND_ORIGIN: process.env.FRONTEND_ORIGIN || "http://localhost:3000",
+  FRONTEND_ORIGIN: allowedOrigins[0] || "http://localhost:3000",
+  ALLOWED_ORIGINS: allowedOrigins.length > 0 ? allowedOrigins : ["http://localhost:3000"],
 
   JWT_SECRET: process.env.JWT_SECRET || "",
   ADMIN_JWT_SECRET: process.env.ADMIN_JWT_SECRET || process.env.JWT_SECRET || "",

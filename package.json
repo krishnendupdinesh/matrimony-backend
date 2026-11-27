@@ -3,12 +3,15 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
-    "dev": "node --watch --env-file=.env src/index.js",
-    "start": "node --env-file=.env src/index.js",
-    "migrate": "node --env-file=.env src/migrate.js",
-    "create-admin": "node --env-file=.env scripts/createAdmin.js",
-    "seed:test": "node --env-file=.env scripts/seedTestUsers.js"
+    "dev": "node --env-file=.env --watch src/index.js",
+    "start": "node src/index.js",
+    "migrate": "node --env-file-if-exists=.env src/migrate.js",
+    "create-admin": "node --env-file-if-exists=.env scripts/createAdmin.js",
+    "seed:test": "node --env-file-if-exists=.env scripts/seedTestUsers.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

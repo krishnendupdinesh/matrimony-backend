@@ -73,7 +73,7 @@ export function requireAdminAuth(allowedRoles = []) {
         if (requestedWith !== "sammatham-admin") {
           return sendError(res, "Missing required admin request header.", 403);
         }
-        if (origin && origin !== env.FRONTEND_ORIGIN) {
+        if (origin && !env.ALLOWED_ORIGINS.includes(origin)) {
           return sendError(res, "Request origin not allowed.", 403);
         }
       }

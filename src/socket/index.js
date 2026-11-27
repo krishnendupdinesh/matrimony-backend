@@ -36,7 +36,7 @@ export function isUserOnline(userId) {
 export function setupSocketServer(httpServer) {
   ioInstance = new Server(httpServer, {
     cors: {
-      origin: env.FRONTEND_ORIGIN,
+      origin: env.ALLOWED_ORIGINS,
       credentials: true,
     },
   });

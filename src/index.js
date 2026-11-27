@@ -31,7 +31,7 @@ app.set("trust proxy", 1);
 app.use(helmet());
 app.use(
   cors({
-    origin: env.FRONTEND_ORIGIN,
+    origin: env.ALLOWED_ORIGINS,
     credentials: true,
   }),
 );
@@ -104,6 +104,7 @@ async function shutdown(signal) {
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 
-httpServer.listen(env.PORT, () => {
-  console.log(`Sammatham API running on http://localhost:${env.PORT} (${env.NODE_ENV})`);
+const HOST = "0.0.0.0";
+httpServer.listen(env.PORT, HOST, () => {
+  console.log(`Sammatham API running on http://${HOST}:${env.PORT} (${env.NODE_ENV})`);
 });
