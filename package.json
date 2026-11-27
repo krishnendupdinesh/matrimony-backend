@@ -1,0 +1,31 @@
+{
+  "name": "matrimony-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch --env-file=.env src/index.js",
+    "start": "node --env-file=.env src/index.js",
+    "migrate": "node --env-file=.env src/migrate.js",
+    "create-admin": "node --env-file=.env scripts/createAdmin.js",
+    "seed:test": "node --env-file=.env scripts/seedTestUsers.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cloudinary": "^2.11.0",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
+    "express": "^5.0.1",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.0.0",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^2.5.0",
+    "mysql2": "^3.11.5",
+    "nodemailer": "^6.9.16",
+    "pdfkit": "^0.15.1",
+    "razorpay": "^2.9.6",
+    "sharp": "^0.35.5",
+    "socket.io": "^4.8.1",
+    "zod": "^3.24.1"
+  }
+}
