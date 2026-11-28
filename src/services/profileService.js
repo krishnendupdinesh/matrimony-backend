@@ -125,6 +125,9 @@ export async function updateOwnProfile(userId, data) {
     current.dob instanceof Date ? current.dob.toISOString().slice(0, 10) : String(current.dob).slice(0, 10);
   const sensitiveChanges = {};
 
+  // Gender can only be set once if it is currently NULL (e.g. brand-new OTP signup); once set it is locked.
+  const nextGender = current.gender || data.gender || null;
+
   if (current.status === "approved") {
     if (data.name && data.name !== current.name) {
       sensitiveChanges.name = { before: current.name, after: data.name };
@@ -140,21 +143,23 @@ export async function updateOwnProfile(userId, data) {
       );
     }
 
-    // Update non-sensitive user fields (gender is locked after registration).
+    // Update non-sensitive user fields (gender is never changed once already set).
     const nextProfileFor = data.profileFor || current.profile_for;
     const nextReligion = data.religion || current.religion;
-    await pool.query("UPDATE users SET profile_for = ?, religion = ? WHERE id = ?", [
+    await pool.query("UPDATE users SET profile_for = ?, religion = ?, gender = ? WHERE id = ?", [
       nextProfileFor,
       nextReligion,
+      nextGender,
       userId,
     ]);
   } else {
-    // Pending / new accounts can update name and dob, but gender is locked after registration.
+    // Pending / new accounts can set name, dob, and initial gender (only if currently unset).
     await pool.query(
-      "UPDATE users SET name = ?, dob = ?, profile_for = ?, religion = ? WHERE id = ?",
+      "UPDATE users SET name = ?, dob = ?, gender = ?, profile_for = ?, religion = ? WHERE id = ?",
       [
         data.name || current.name,
         data.dob || currentDob,
+        nextGender,
         data.profileFor || current.profile_for,
         data.religion || current.religion,
         userId,
