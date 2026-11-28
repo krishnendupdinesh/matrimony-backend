@@ -3,7 +3,8 @@ import PDFDocument from "pdfkit";
 import Razorpay from "razorpay";
 import { pool } from "../config/db.js";
 import { env } from "../config/env.js";
-import { GST_RATE, getPlanById } from "../config/plans.js";
+import { GST_RATE } from "../config/plans.js";
+import { getLivePlanById } from "../controllers/adminPlanController.js";
 import { logAdminAction } from "./auditService.js";
 import { createNotification } from "./notificationService.js";
 
@@ -72,8 +73,8 @@ export async function validateCoupon(code, subtotalInr) {
 
 // Computes authoritative plan pricing (subtotal, coupon discount, 18% GST, total) on the server.
 export async function computeOrderPricing(planId, couponCode = "") {
-  const plan = getPlanById(planId);
-  if (!plan) {
+  const plan = await getLivePlanById(planId);
+  if (!plan || plan.priceInr <= 0) {
     const err = new Error("Invalid subscription plan selected.");
     err.statusCode = 400;
     throw err;

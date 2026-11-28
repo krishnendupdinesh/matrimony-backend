@@ -204,6 +204,12 @@ export async function loginMember(identifier, password) {
     throw err;
   }
 
+  if (user.role === "admin") {
+    const err = new Error("Admin accounts cannot sign in on the member login page. Please use /admin/login.");
+    err.statusCode = 403;
+    throw err;
+  }
+
   if (user.status === "suspended") {
     const err = new Error("Your account has been suspended. Please contact support.");
     err.statusCode = 403;
@@ -223,6 +229,84 @@ export async function loginMember(identifier, password) {
     gender: user.gender,
     status: user.status,
     role: user.role,
+  };
+}
+
+// Authenticates or creates a member account using mobile number and OTP (demo OTP 123456 until SMS is connected).
+export async function otpLoginMember({ fullName, mobile, otp }) {
+  const expectedOtp = process.env.DEMO_OTP || "123456";
+  if (String(otp).trim() !== expectedOtp) {
+    const err = new Error("That code is not correct. Please try again.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const [[existing]] = await pool.query(
+    `SELECT id, name, gender, status, role, profile_code
+       FROM users
+      WHERE mobile = ?
+      LIMIT 1`,
+    [mobile],
+  );
+
+  if (existing) {
+    if (existing.role === "admin") {
+      const err = new Error("Admin accounts cannot sign in on the member login page. Please use /admin/login.");
+      err.statusCode = 403;
+      throw err;
+    }
+    if (existing.status === "suspended" || existing.status === "deactivated") {
+      const err = new Error("Your account is not active. Please contact support.");
+      err.statusCode = 403;
+      throw err;
+    }
+    const nextName = fullName && fullName.trim() ? fullName.trim() : existing.name;
+    if (nextName !== existing.name) {
+      await pool.query("UPDATE users SET name = ? WHERE id = ?", [nextName, existing.id]);
+    }
+    return {
+      isNew: false,
+      user: {
+        id: String(existing.id),
+        profileCode: existing.profile_code || "",
+        name: nextName,
+        gender: existing.gender,
+        status: existing.status,
+        role: existing.role,
+      },
+    };
+  }
+
+  // Create a new member record so they can immediately fill and save their profile.
+  const profileCode = generateProfileCode();
+  const placeholderEmail = `${mobile}@member.sammatham.in`;
+  const randomPassHash = await bcrypt.hash(crypto.randomBytes(16).toString("hex"), 10);
+
+  await pool.query(
+    `INSERT INTO users
+      (profile_for, name, gender, dob, religion, mobile, email, password_hash, status, role, profile_code)
+     VALUES ('Myself', ?, NULL, NULL, 'Hindu', ?, ?, ?, 'pending', 'user', ?)`,
+    [fullName, mobile, placeholderEmail, randomPassHash, profileCode],
+  );
+
+  const [[created]] = await pool.query(
+    "SELECT id, name, gender, status, role, profile_code FROM users WHERE mobile = ? LIMIT 1",
+    [mobile],
+  );
+
+  await pool.query("INSERT IGNORE INTO profiles (user_id) VALUES (?)", [created.id]);
+  await pool.query("INSERT IGNORE INTO user_settings (user_id) VALUES (?)", [created.id]);
+
+  return {
+    isNew: true,
+    user: {
+      id: String(created.id),
+      profileCode: created.profile_code || "",
+      name: created.name,
+      gender: created.gender,
+      status: created.status,
+      role: created.role,
+    },
   };
 }
 

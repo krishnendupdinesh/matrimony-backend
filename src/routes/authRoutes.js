@@ -4,6 +4,7 @@ import {
   getMe,
   login,
   logout,
+  otpLogin,
   register,
   resetPassword,
 } from "../controllers/authController.js";
@@ -16,6 +17,7 @@ const router = express.Router();
 
 router.post("/register", strictAuthLimiter, photoUpload.array("photos", 5), register);
 router.post("/login", strictAuthLimiter, login);
+router.post("/otp-login", strictAuthLimiter, otpLogin);
 router.post("/logout", logout);
 router.get("/me", requireAuth, getMe);
 router.post("/forgot-password", strictAuthLimiter, forgotPassword);

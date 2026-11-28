@@ -1,6 +1,10 @@
 import jwt from "jsonwebtoken";
 import { pool } from "../config/db.js";
 import { env } from "../config/env.js";
+import {
+  hasPermission,
+  resolveEffectivePermissions,
+} from "../config/permissions.js";
 import { ADMIN_COOKIE, MEMBER_COOKIE } from "../utils/cookies.js";
 import { sendError } from "../utils/response.js";
 
@@ -18,7 +22,7 @@ export async function requireAuth(req, res, next) {
       [payload.sub],
     );
 
-    if (!user || user.status === "suspended" || user.status === "deactivated") {
+    if (!user || user.role !== "user" || user.status === "suspended" || user.status === "deactivated") {
       return sendError(res, "Your session is no longer valid. Please sign in again.", 401);
     }
 
@@ -63,8 +67,8 @@ export async function requirePremium(req, res, next) {
   next();
 }
 
-// Verifies the admin JWT cookie, checks CSRF headers on writes, and optionally enforces staff roles.
-export function requireAdminAuth(allowedRoles = []) {
+// Verifies the admin JWT cookie, checks CSRF headers on writes, and attaches req.admin with permissions.
+export function requireAdminAuth() {
   return async (req, res, next) => {
     try {
       if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
@@ -85,7 +89,7 @@ export function requireAdminAuth(allowedRoles = []) {
 
       const payload = jwt.verify(token, env.ADMIN_JWT_SECRET);
       const [[admin]] = await pool.query(
-        "SELECT id, name, email, role, admin_role, status FROM users WHERE id = ? AND role = 'admin' LIMIT 1",
+        "SELECT id, name, email, role, admin_role, permissions, status FROM users WHERE id = ? AND role = 'admin' LIMIT 1",
         [payload.sub],
       );
 
@@ -94,14 +98,66 @@ export function requireAdminAuth(allowedRoles = []) {
       }
 
       const effectiveRole = admin.admin_role || "super_admin";
-      if (allowedRoles.length > 0 && !allowedRoles.includes(effectiveRole)) {
-        return sendError(res, "You do not have permission for this action.", 403);
-      }
+      const permissions = resolveEffectivePermissions(effectiveRole, admin.permissions);
 
-      req.admin = { ...admin, admin_role: effectiveRole };
+      req.admin = {
+        id: admin.id,
+        name: admin.name,
+        email: admin.email,
+        role: admin.role,
+        admin_role: effectiveRole,
+        permissions,
+        status: admin.status,
+      };
       next();
     } catch {
       return sendError(res, "Invalid or expired admin session.", 401);
     }
   };
+}
+
+// Ensures the authenticated admin has the required permission (super_admin always passes).
+export function requirePermission(permission) {
+  return (req, res, next) => {
+    if (!req.admin) {
+      return sendError(res, "Admin authentication required.", 401);
+    }
+    if (!hasPermission(req.admin, permission)) {
+      return sendError(
+        res,
+        `Permission denied. You need the '${permission}' permission for this action.`,
+        403,
+      );
+    }
+    next();
+  };
+}
+
+// Ensures the authenticated admin has at least one of the listed permissions.
+export function requireAnyPermission(...permissions) {
+  return (req, res, next) => {
+    if (!req.admin) {
+      return sendError(res, "Admin authentication required.", 401);
+    }
+    const allowed = permissions.some((perm) => hasPermission(req.admin, perm));
+    if (!allowed) {
+      return sendError(
+        res,
+        `Permission denied. You need one of: ${permissions.join(", ")}.`,
+        403,
+      );
+    }
+    next();
+  };
+}
+
+// Restricts an endpoint strictly to super_admin accounts (cannot be overridden by permissions).
+export function requireSuperAdmin(req, res, next) {
+  if (!req.admin) {
+    return sendError(res, "Admin authentication required.", 401);
+  }
+  if (req.admin.admin_role !== "super_admin") {
+    return sendError(res, "Permission denied. Only a super admin can perform this action.", 403);
+  }
+  next();
 }

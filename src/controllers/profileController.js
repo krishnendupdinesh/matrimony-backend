@@ -9,6 +9,11 @@ import {
 } from "../services/profileService.js";
 import { formatZodError, sendError, sendSuccess } from "../utils/response.js";
 
+const optionalHeight = z.preprocess(
+  (v) => (v === "" || v === null || v === undefined ? undefined : v),
+  z.coerce.number().int().min(100).max(240).optional(),
+);
+
 const updateProfileSchema = z.object({
   profileFor: z.string().trim().min(2).max(30).optional(),
   name: z.string().trim().min(2).max(100).optional(),
@@ -20,8 +25,9 @@ const updateProfileSchema = z.object({
     .optional(),
   dob: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date of birth must be YYYY-MM-DD.").optional(),
   religion: z.string().trim().min(2).max(30).optional(),
-  height: z.coerce.number().int().min(100).max(240).optional(),
-  heightCm: z.coerce.number().int().min(100).max(240).optional(),
+  height: optionalHeight,
+  heightCm: optionalHeight,
+  bodyType: z.string().trim().max(30).optional(),
   maritalStatus: z.string().trim().max(30).optional(),
   motherTongue: z.string().trim().max(30).optional(),
   state: z.string().trim().max(50).optional(),

@@ -2,9 +2,18 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { pool } from "../config/db.js";
 import { deleteCloudinaryImage, getSignedPrivateUrl } from "../config/cloudinary.js";
+import {
+  ADMIN_ROLES,
+  ALL_PERMISSIONS,
+  ROLE_TEMPLATES,
+  SUPER_ADMIN_ONLY_PERMISSIONS,
+  getRoleTemplate,
+  resolveEffectivePermissions,
+} from "../config/permissions.js";
 import { logAdminAction } from "../services/auditService.js";
 import { createNotification } from "../services/notificationService.js";
 import { clearAdminCookie, setAdminCookie } from "../utils/cookies.js";
+import { maskPhone } from "../utils/phone.js";
 import { formatZodError, sendError, sendSuccess } from "../utils/response.js";
 
 const DUMMY_HASH = "$2a$12$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvali";
@@ -19,12 +28,25 @@ const createStaffSchema = z.object({
   email: z.string().trim().toLowerCase().email("Enter a valid email address."),
   mobile: z.string().trim().regex(/^[6-9]\d{9}$/, "Enter a valid 10-digit mobile number."),
   password: z.string().min(12, "Staff password must be at least 12 characters.").optional(),
-  adminRole: z.enum(["super_admin", "moderator", "support"]).default("moderator"),
+  adminRole: z.enum(ADMIN_ROLES).default("sales_support"),
+});
+
+const updatePermissionsSchema = z.object({
+  adminRole: z.enum(ADMIN_ROLES).optional(),
+  permissions: z.array(z.enum(ALL_PERMISSIONS)).optional(),
 });
 
 const rejectApprovalSchema = z.object({
   reason: z.string().trim().min(3, "Please provide a rejection reason.").max(300),
 });
+
+// Counts active (non-suspended) super_admin accounts to prevent removing or demoting the last one.
+async function countActiveSuperAdmins() {
+  const [[row]] = await pool.query(
+    "SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin' AND admin_role = 'super_admin' AND status NOT IN ('suspended', 'deactivated')",
+  );
+  return Number(row?.cnt || 0);
+}
 
 // Handles POST /api/admin/login — signs in an admin staff account and sets the admin cookie.
 export async function adminLogin(req, res) {
@@ -35,7 +57,7 @@ export async function adminLogin(req, res) {
 
   const { email, password } = parsed.data;
   const [[admin]] = await pool.query(
-    "SELECT id, name, email, password_hash, role, admin_role, status FROM users WHERE email = ? AND role = 'admin' LIMIT 1",
+    "SELECT id, name, email, password_hash, role, admin_role, permissions, status FROM users WHERE email = ? AND role = 'admin' LIMIT 1",
     [email],
   );
 
@@ -44,6 +66,9 @@ export async function adminLogin(req, res) {
     return sendError(res, "Invalid email or password.", 401);
   }
 
+  const effectiveRole = admin.admin_role || "super_admin";
+  const permissions = resolveEffectivePermissions(effectiveRole, admin.permissions);
+
   setAdminCookie(res, admin);
   return sendSuccess(res, {
     admin: {
@@ -51,7 +76,8 @@ export async function adminLogin(req, res) {
       name: admin.name,
       email: admin.email,
       role: admin.role,
-      adminRole: admin.admin_role || "super_admin",
+      adminRole: effectiveRole,
+      permissions,
     },
   });
 }
@@ -62,7 +88,7 @@ export function adminLogout(_req, res) {
   return sendSuccess(res, { message: "Admin signed out." });
 }
 
-// Handles GET /api/admin/me — returns the signed-in admin's details.
+// Handles GET /api/admin/me — returns the signed-in admin's details and permissions.
 export function getAdminMe(req, res) {
   return sendSuccess(res, {
     admin: {
@@ -71,14 +97,15 @@ export function getAdminMe(req, res) {
       email: req.admin.email,
       role: req.admin.role,
       adminRole: req.admin.admin_role,
+      permissions: req.admin.permissions,
     },
   });
 }
 
-// Handles GET /api/admin/staff — lists all admin staff accounts.
+// Handles GET /api/admin/staff — lists all admin staff accounts and permission metadata.
 export async function listStaff(req, res) {
   const [rows] = await pool.query(
-    `SELECT id, name, email, mobile, role, admin_role, status, created_at
+    `SELECT id, name, email, mobile, role, admin_role, permissions, status, created_at
        FROM users
       WHERE role = 'admin'
       ORDER BY created_at ASC`,
@@ -86,16 +113,23 @@ export async function listStaff(req, res) {
 
   return sendSuccess(res, {
     currentAdminId: String(req.admin.id),
-    staff: rows.map((r) => ({
-      id: String(r.id),
-      name: r.name,
-      email: r.email,
-      mobile: r.mobile,
-      role: r.role,
-      adminRole: r.admin_role || "super_admin",
-      status: r.status,
-      createdAt: r.created_at,
-    })),
+    allPermissions: ALL_PERMISSIONS,
+    superAdminOnlyPermissions: SUPER_ADMIN_ONLY_PERMISSIONS,
+    roleTemplates: ROLE_TEMPLATES,
+    staff: rows.map((r) => {
+      const effectiveRole = r.admin_role || "super_admin";
+      return {
+        id: String(r.id),
+        name: r.name,
+        email: r.email,
+        mobile: maskPhone(r.mobile),
+        role: r.role,
+        adminRole: effectiveRole,
+        permissions: resolveEffectivePermissions(effectiveRole, r.permissions),
+        status: r.status,
+        createdAt: r.created_at,
+      };
+    }),
   });
 }
 
@@ -107,6 +141,9 @@ export async function createStaff(req, res) {
   }
 
   const { name, email, mobile, password, adminRole } = parsed.data;
+  const initialPermissions = getRoleTemplate(adminRole);
+  const permsJson = JSON.stringify(initialPermissions);
+
   const [[existingByEmail]] = await pool.query(
     "SELECT id, role FROM users WHERE email = ? LIMIT 1",
     [email],
@@ -120,13 +157,13 @@ export async function createStaff(req, res) {
     if (password) {
       const hash = await bcrypt.hash(password, 12);
       await pool.query(
-        "UPDATE users SET role = 'admin', admin_role = ?, status = 'approved', name = ?, password_hash = ? WHERE id = ?",
-        [adminRole, name, hash, existingByEmail.id],
+        "UPDATE users SET role = 'admin', admin_role = ?, permissions = ?, status = 'approved', name = ?, password_hash = ? WHERE id = ?",
+        [adminRole, permsJson, name, hash, existingByEmail.id],
       );
     } else {
       await pool.query(
-        "UPDATE users SET role = 'admin', admin_role = ?, status = 'approved', name = ? WHERE id = ?",
-        [adminRole, name, existingByEmail.id],
+        "UPDATE users SET role = 'admin', admin_role = ?, permissions = ?, status = 'approved', name = ? WHERE id = ?",
+        [adminRole, permsJson, name, existingByEmail.id],
       );
     }
 
@@ -135,7 +172,7 @@ export async function createStaff(req, res) {
       action: "staff.upgrade",
       targetType: "user",
       targetId: existingByEmail.id,
-      details: `Upgraded ${email} to ${adminRole}`,
+      details: `Upgraded ${email} to ${adminRole} with template permissions`,
     });
 
     return sendSuccess(
@@ -146,9 +183,10 @@ export async function createStaff(req, res) {
           id: String(existingByEmail.id),
           name,
           email,
-          mobile,
+          mobile: maskPhone(mobile),
           role: "admin",
           adminRole,
+          permissions: initialPermissions,
           status: "approved",
         },
       },
@@ -171,13 +209,13 @@ export async function createStaff(req, res) {
   const hash = await bcrypt.hash(password, 12);
   await pool.query(
     `INSERT INTO users
-      (profile_for, name, gender, dob, religion, mobile, email, password_hash, status, role, admin_role)
-     VALUES ('Myself', ?, 'male', '1990-01-01', 'Other', ?, ?, ?, 'approved', 'admin', ?)`,
-    [name, mobile, email, hash, adminRole],
+      (profile_for, name, gender, dob, religion, mobile, email, password_hash, status, role, admin_role, permissions)
+     VALUES ('Myself', ?, 'male', '1990-01-01', 'Other', ?, ?, ?, 'approved', 'admin', ?, ?)`,
+    [name, mobile, email, hash, adminRole, permsJson],
   );
 
   const [[created]] = await pool.query(
-    "SELECT id, name, email, mobile, role, admin_role, status, created_at FROM users WHERE email = ? LIMIT 1",
+    "SELECT id, name, email, mobile, role, admin_role, permissions, status, created_at FROM users WHERE email = ? LIMIT 1",
     [email],
   );
 
@@ -197,15 +235,158 @@ export async function createStaff(req, res) {
         id: String(created.id),
         name: created.name,
         email: created.email,
-        mobile: created.mobile,
+        mobile: maskPhone(created.mobile),
         role: created.role,
         adminRole: created.admin_role,
+        permissions: initialPermissions,
         status: created.status,
         createdAt: created.created_at,
       },
     },
     201,
   );
+}
+
+// Handles PATCH /api/admin/staff/:id/permissions — updates a staff member's role template or permissions.
+export async function updateStaffPermissions(req, res) {
+  const id = req.params.id;
+  if (!/^\d+$/.test(id)) {
+    return sendError(res, "Invalid staff ID.", 400);
+  }
+  if (String(req.admin.id) === id) {
+    return sendError(res, "You cannot edit your own permissions.", 403);
+  }
+
+  const parsed = updatePermissionsSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return sendError(res, formatZodError(parsed.error), 400);
+  }
+
+  const [[target]] = await pool.query(
+    "SELECT id, name, email, admin_role, permissions, status FROM users WHERE id = ? AND role = 'admin' LIMIT 1",
+    [id],
+  );
+  if (!target) {
+    return sendError(res, "Staff member not found.", 404);
+  }
+
+  const nextRole = parsed.data.adminRole ?? target.admin_role ?? "sales_support";
+
+  // Prevent demoting the last active super admin.
+  if (target.admin_role === "super_admin" && nextRole !== "super_admin") {
+    const superCount = await countActiveSuperAdmins();
+    if (superCount <= 1) {
+      return sendError(res, "Cannot change the role of the last super admin.", 400);
+    }
+  }
+
+  let nextPermissions;
+  if (nextRole === "super_admin") {
+    nextPermissions = [...ALL_PERMISSIONS];
+  } else if (parsed.data.permissions) {
+    const callerPerms = new Set(req.admin.permissions || []);
+    const missingFromCaller = parsed.data.permissions.filter((p) => !callerPerms.has(p));
+    if (missingFromCaller.length > 0) {
+      return sendError(
+        res,
+        `You cannot grant permissions you do not have: ${missingFromCaller.join(", ")}.`,
+        403,
+      );
+    }
+
+    const restricted = parsed.data.permissions.filter((p) =>
+      SUPER_ADMIN_ONLY_PERMISSIONS.includes(p),
+    );
+    if (restricted.length > 0) {
+      return sendError(
+        res,
+        `Only super_admin can hold these permissions: ${restricted.join(", ")}.`,
+        403,
+      );
+    }
+    nextPermissions = [...new Set(parsed.data.permissions)];
+  } else {
+    nextPermissions = getRoleTemplate(nextRole);
+  }
+
+  const prevPermissions = resolveEffectivePermissions(target.admin_role, target.permissions);
+
+  await pool.query(
+    "UPDATE users SET admin_role = ?, permissions = ? WHERE id = ? AND role = 'admin'",
+    [nextRole, JSON.stringify(nextPermissions), id],
+  );
+
+  await logAdminAction({
+    adminId: req.admin.id,
+    action: "staff.permissions.update",
+    targetType: "user",
+    targetId: target.id,
+    details: `Updated ${target.email} role=${target.admin_role}->${nextRole}; permissions=[${prevPermissions.join(",")}]->[${nextPermissions.join(",")}]`,
+  });
+
+  return sendSuccess(res, {
+    id: String(target.id),
+    adminRole: nextRole,
+    permissions: nextPermissions,
+  });
+}
+
+// Handles PATCH /api/admin/staff/:id/suspend — suspends a staff account.
+export async function suspendStaff(req, res) {
+  const id = req.params.id;
+  if (!/^\d+$/.test(id)) return sendError(res, "Invalid staff ID.", 400);
+  if (String(req.admin.id) === id) {
+    return sendError(res, "You cannot suspend your own account.", 403);
+  }
+
+  const [[target]] = await pool.query(
+    "SELECT id, email, admin_role, status FROM users WHERE id = ? AND role = 'admin' LIMIT 1",
+    [id],
+  );
+  if (!target) return sendError(res, "Staff member not found.", 404);
+
+  if (target.admin_role === "super_admin") {
+    const superCount = await countActiveSuperAdmins();
+    if (superCount <= 1) {
+      return sendError(res, "Cannot suspend the last active super admin.", 400);
+    }
+  }
+
+  await pool.query("UPDATE users SET status = 'suspended' WHERE id = ? AND role = 'admin'", [id]);
+
+  await logAdminAction({
+    adminId: req.admin.id,
+    action: "staff.suspend",
+    targetType: "user",
+    targetId: target.id,
+    details: `Suspended staff account ${target.email}`,
+  });
+
+  return sendSuccess(res, { id: String(target.id), status: "suspended" });
+}
+
+// Handles PATCH /api/admin/staff/:id/unsuspend — reactivates a suspended staff account.
+export async function unsuspendStaff(req, res) {
+  const id = req.params.id;
+  if (!/^\d+$/.test(id)) return sendError(res, "Invalid staff ID.", 400);
+
+  const [[target]] = await pool.query(
+    "SELECT id, email FROM users WHERE id = ? AND role = 'admin' LIMIT 1",
+    [id],
+  );
+  if (!target) return sendError(res, "Staff member not found.", 404);
+
+  await pool.query("UPDATE users SET status = 'approved' WHERE id = ? AND role = 'admin'", [id]);
+
+  await logAdminAction({
+    adminId: req.admin.id,
+    action: "staff.unsuspend",
+    targetType: "user",
+    targetId: target.id,
+    details: `Unsuspended staff account ${target.email}`,
+  });
+
+  return sendSuccess(res, { id: String(target.id), status: "approved" });
 }
 
 // Handles DELETE /api/admin/staff/:id — revokes admin access from a staff member.
@@ -218,13 +399,23 @@ export async function removeStaff(req, res) {
     return sendError(res, "You cannot remove your own admin access.", 400);
   }
 
-  const [[countRow]] = await pool.query("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin'");
-  if (Number(countRow.cnt) <= 1) {
-    return sendError(res, "At least one admin must remain.", 400);
+  const [[target]] = await pool.query(
+    "SELECT id, email, admin_role FROM users WHERE id = ? AND role = 'admin' LIMIT 1",
+    [id],
+  );
+  if (!target) {
+    return sendError(res, "Staff member not found.", 404);
+  }
+
+  if (target.admin_role === "super_admin") {
+    const superCount = await countActiveSuperAdmins();
+    if (superCount <= 1) {
+      return sendError(res, "Cannot delete or revoke the last super admin.", 400);
+    }
   }
 
   await pool.query(
-    "UPDATE users SET role = 'user', admin_role = NULL WHERE id = ? AND role = 'admin'",
+    "UPDATE users SET role = 'user', admin_role = NULL, permissions = NULL WHERE id = ? AND role = 'admin'",
     [id],
   );
 
@@ -233,7 +424,7 @@ export async function removeStaff(req, res) {
     action: "staff.revoke",
     targetType: "user",
     targetId: id,
-    details: "Revoked admin access",
+    details: `Revoked admin access for ${target.email}`,
   });
 
   return sendSuccess(res, { message: "Staff admin access revoked." });
@@ -280,7 +471,7 @@ export async function listPendingApprovals(_req, res) {
     gender: r.gender,
     dob: r.dob,
     religion: r.religion,
-    mobile: r.mobile,
+    mobile: maskPhone(r.mobile),
     email: r.email,
     status: r.status,
     district: r.district || "",
@@ -423,6 +614,7 @@ export async function deleteMember(req, res) {
   for (const table of userTables) {
     await pool.query(`DELETE FROM ${table} WHERE user_id = ?`, [id]).catch(() => {});
   }
+  await pool.query("DELETE FROM call_logs WHERE member_id = ?", [id]).catch(() => {});
   await pool.query("DELETE FROM users WHERE id = ? AND role = 'user'", [id]);
 
   await logAdminAction({

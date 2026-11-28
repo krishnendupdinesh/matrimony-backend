@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   getMemberSummary,
   loginMember,
+  otpLoginMember,
   registerMember,
   requestPasswordReset,
   resetPasswordWithToken,
@@ -50,6 +51,12 @@ const loginSchema = z.object({
   identifier: z.string().trim().min(3, "Enter your email, mobile number, or profile ID.").max(255),
   password: z.string().min(1, "Password is required.").max(100),
   remember: z.boolean().optional(),
+});
+
+const otpLoginSchema = z.object({
+  fullName: z.string().trim().min(2, "Please enter your full name.").max(100),
+  mobile: z.string().trim().regex(/^[6-9]\d{9}$/, "Enter a valid 10-digit mobile number."),
+  otp: z.string().trim().regex(/^\d{6}$/, "Enter a valid 6-digit OTP."),
 });
 
 const forgotPasswordSchema = z.object({
@@ -106,6 +113,18 @@ export async function login(req, res) {
   const user = await loginMember(parsed.data.identifier, parsed.data.password);
   setMemberCookie(res, user.id, parsed.data.remember ?? true);
   return sendSuccess(res, { user });
+}
+
+// Handles POST /api/auth/otp-login — verifies mobile OTP, creates/loads member, and sets session cookie.
+export async function otpLogin(req, res) {
+  const parsed = otpLoginSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return sendError(res, formatZodError(parsed.error), 400);
+  }
+
+  const result = await otpLoginMember(parsed.data);
+  setMemberCookie(res, result.user.id, true);
+  return sendSuccess(res, result);
 }
 
 // Handles POST /api/auth/logout — clears the member session cookie.

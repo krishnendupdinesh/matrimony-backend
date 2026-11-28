@@ -12,9 +12,9 @@ const MAX_PHOTOS = 5;
 // Loads the signed-in member's complete profile, photos, ID document status, and pending edit requests.
 export async function getOwnProfile(userId) {
   const [[user]] = await pool.query(
-    `SELECT u.id, u.profile_code, u.profile_for, u.name, u.gender, u.dob, u.religion,
+    `SELECT u.id, u.profile_code, u.profile_for, u.name, u.gender, DATE_FORMAT(u.dob, '%Y-%m-%d') AS dob, u.religion,
             u.mobile, u.email, u.status, u.rejection_reason, u.created_at,
-            p.height_cm, p.marital_status, p.mother_tongue, p.state, p.district, p.place,
+            p.height_cm, p.body_type, p.marital_status, p.mother_tongue, p.state, p.district, p.place,
             p.pincode, p.house_name, p.landmark, p.map_link, p.address_visibility,
             p.community, p.sub_community, p.education, p.college, p.occupation, p.employer,
             p.income, p.work_location, p.father_occupation, p.mother_occupation, p.siblings,
@@ -51,12 +51,13 @@ export async function getOwnProfile(userId) {
     rejectionReason: user.rejection_reason || null,
     profileFor: user.profile_for,
     name: user.name,
-    gender: user.gender,
-    dob: user.dob,
+    gender: user.gender || "",
+    dob: user.dob || "",
     religion: user.religion,
     mobile: user.mobile,
     email: user.email,
     heightCm: user.height_cm ? Number(user.height_cm) : null,
+    bodyType: user.body_type || "",
     maritalStatus: user.marital_status || "Never married",
     motherTongue: user.mother_tongue || "Malayalam",
     state: user.state || "Kerala",
@@ -110,7 +111,7 @@ export async function getOwnProfile(userId) {
 // Updates editable profile fields and queues sensitive changes (name, dob, gender) for admin review.
 export async function updateOwnProfile(userId, data) {
   const [[current]] = await pool.query(
-    "SELECT name, dob, gender, profile_for, religion FROM users WHERE id = ? LIMIT 1",
+    "SELECT name, dob, gender, profile_for, religion, status FROM users WHERE id = ? LIMIT 1",
     [userId],
   );
   if (!current) {
@@ -119,36 +120,51 @@ export async function updateOwnProfile(userId, data) {
     throw err;
   }
 
-  // Detect sensitive field changes that require admin review.
+  // Detect sensitive field changes that require admin review (only once account is approved).
   const currentDob =
     current.dob instanceof Date ? current.dob.toISOString().slice(0, 10) : String(current.dob).slice(0, 10);
   const sensitiveChanges = {};
 
-  if (data.name && data.name !== current.name) {
-    sensitiveChanges.name = { before: current.name, after: data.name };
-  }
-  if (data.dob && data.dob !== currentDob) {
-    sensitiveChanges.dob = { before: currentDob, after: data.dob };
-  }
-  if (data.gender && data.gender !== current.gender) {
-    sensitiveChanges.gender = { before: current.gender, after: data.gender };
-  }
+  if (current.status === "approved") {
+    if (data.name && data.name !== current.name) {
+      sensitiveChanges.name = { before: current.name, after: data.name };
+    }
+    if (data.dob && data.dob !== currentDob) {
+      sensitiveChanges.dob = { before: currentDob, after: data.dob };
+    }
+    if (data.gender && data.gender !== current.gender) {
+      sensitiveChanges.gender = { before: current.gender, after: data.gender };
+    }
 
-  if (Object.keys(sensitiveChanges).length > 0) {
+    if (Object.keys(sensitiveChanges).length > 0) {
+      await pool.query(
+        "INSERT INTO profile_edit_requests (user_id, changes_json, status) VALUES (?, ?, 'pending')",
+        [userId, JSON.stringify(sensitiveChanges)],
+      );
+    }
+
+    // Update non-sensitive user fields.
+    const nextProfileFor = data.profileFor || current.profile_for;
+    const nextReligion = data.religion || current.religion;
+    await pool.query("UPDATE users SET profile_for = ?, religion = ? WHERE id = ?", [
+      nextProfileFor,
+      nextReligion,
+      userId,
+    ]);
+  } else {
+    // Pending / new accounts can directly set name, dob, and gender while completing their profile.
     await pool.query(
-      "INSERT INTO profile_edit_requests (user_id, changes_json, status) VALUES (?, ?, 'pending')",
-      [userId, JSON.stringify(sensitiveChanges)],
+      "UPDATE users SET name = ?, dob = ?, gender = ?, profile_for = ?, religion = ? WHERE id = ?",
+      [
+        data.name || current.name,
+        data.dob || currentDob,
+        data.gender || current.gender,
+        data.profileFor || current.profile_for,
+        data.religion || current.religion,
+        userId,
+      ],
     );
   }
-
-  // Update non-sensitive user fields.
-  const nextProfileFor = data.profileFor || current.profile_for;
-  const nextReligion = data.religion || current.religion;
-  await pool.query("UPDATE users SET profile_for = ?, religion = ? WHERE id = ?", [
-    nextProfileFor,
-    nextReligion,
-    userId,
-  ]);
 
   // Load existing profile so partial updates never wipe omitted fields.
   const [[existingProfile]] = await pool.query(
@@ -160,14 +176,15 @@ export async function updateOwnProfile(userId, data) {
   // Upsert the profiles row.
   await pool.query(
     `INSERT INTO profiles
-      (user_id, height_cm, marital_status, mother_tongue, state, district, place, pincode,
+      (user_id, height_cm, body_type, marital_status, mother_tongue, state, district, place, pincode,
        house_name, landmark, map_link, address_visibility, community, sub_community,
        education, college, occupation, employer, income, work_location,
        father_occupation, mother_occupation, siblings, family_type, family_status,
        star, rasi, dosham, time_of_birth, place_of_birth, diet, smoking, drinking, about)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE
        height_cm = VALUES(height_cm),
+       body_type = VALUES(body_type),
        marital_status = VALUES(marital_status),
        mother_tongue = VALUES(mother_tongue),
        state = VALUES(state),
@@ -203,6 +220,7 @@ export async function updateOwnProfile(userId, data) {
     [
       userId,
       data.heightCm ?? p.height_cm ?? null,
+      data.bodyType ?? p.body_type ?? "",
       data.maritalStatus ?? p.marital_status ?? "Never married",
       data.motherTongue ?? p.mother_tongue ?? "Malayalam",
       data.state ?? p.state ?? "Kerala",

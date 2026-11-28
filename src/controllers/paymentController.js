@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { GST_RATE, PLANS } from "../config/plans.js";
+import { listPublicPlans } from "./adminPlanController.js";
 import {
   computeOrderPricing,
   createPaymentOrder,
@@ -26,9 +26,9 @@ const verifyPaymentSchema = z.object({
   razorpaySignature: z.string().trim().min(10),
 });
 
-// Handles GET /api/plans — returns available subscription plans and GST rate.
-export function getPlans(_req, res) {
-  return sendSuccess(res, { plans: PLANS, gstRate: GST_RATE });
+// Handles GET /api/plans — returns active database-managed subscription plans and GST rate.
+export async function getPlans(req, res) {
+  return listPublicPlans(req, res);
 }
 
 // Handles POST /api/coupons/validate — validates a coupon code and returns the server-computed breakdown.

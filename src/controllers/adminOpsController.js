@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { pool } from "../config/db.js";
+import { hasPermission } from "../config/permissions.js";
 import { logAdminAction } from "../services/auditService.js";
 import { createNotification } from "../services/notificationService.js";
 import { refundOrderAsAdmin } from "../services/paymentService.js";
+import { maskPhone } from "../utils/phone.js";
 import { formatZodError, sendError, sendSuccess } from "../utils/response.js";
 
 const editDecisionSchema = z.object({
@@ -28,8 +30,9 @@ const supportUpdateSchema = z.object({
   adminReply: z.string().trim().max(2000).optional().default(""),
 });
 
-// Handles GET /api/admin/stats — returns dashboard counts and revenue metrics.
-export async function getAdminStats(_req, res) {
+// Handles GET /api/admin/stats — returns dashboard counts and revenue metrics (revenue requires analytics.revenue).
+export async function getAdminStats(req, res) {
+  const canSeeRevenue = hasPermission(req.admin, "analytics.revenue");
   const [[counts]] = await pool.query(
     `SELECT
        (SELECT COUNT(*) FROM users WHERE role = 'user' AND status IN ('pending', 'pending_review')) AS pendingApprovals,
@@ -48,8 +51,8 @@ export async function getAdminStats(_req, res) {
       activeMembers: Number(counts.activeMembers || 0),
       newMembersThisWeek: Number(counts.newMembersThisWeek || 0),
       premiumMembers: Number(counts.premiumMembers || 0),
-      revenueThisMonthInr: Number(counts.revenueThisMonthInr || 0),
-      revenueTotalInr: Number(counts.revenueTotalInr || 0),
+      revenueThisMonthInr: canSeeRevenue ? Number(counts.revenueThisMonthInr || 0) : null,
+      revenueTotalInr: canSeeRevenue ? Number(counts.revenueTotalInr || 0) : null,
       openReports: Number(counts.openReports || 0),
       openSupportTickets: Number(counts.openSupportTickets || 0),
     },
@@ -75,7 +78,7 @@ export async function listProfileEditRequests(_req, res) {
       memberName: r.name,
       profileCode: r.profile_code || "",
       email: r.email,
-      mobile: r.mobile,
+      mobile: maskPhone(r.mobile),
       changes: typeof r.changes_json === "string" ? JSON.parse(r.changes_json) : r.changes_json,
       status: r.status,
       createdAt: r.created_at,
@@ -225,7 +228,7 @@ export async function listAdminMembers(req, res) {
 
   const [rows] = await pool.query(
     `SELECT u.id, u.profile_code, u.name, u.gender, u.dob, u.religion, u.mobile, u.email,
-            u.status, u.suspension_reason, u.created_at,
+            u.status, u.suspension_reason, u.do_not_call, u.created_at,
             p.district, p.community,
             (SELECT s.plan_id FROM subscriptions s WHERE s.user_id = u.id AND s.status = 'active' AND s.expires_at > NOW() ORDER BY s.expires_at DESC LIMIT 1) AS active_plan
        FROM users u
@@ -244,16 +247,108 @@ export async function listAdminMembers(req, res) {
       gender: r.gender,
       dob: r.dob,
       religion: r.religion,
-      mobile: r.mobile,
+      mobile: maskPhone(r.mobile),
       email: r.email,
       district: r.district || "",
       community: r.community || "",
       status: r.status,
       suspensionReason: r.suspension_reason || null,
+      doNotCall: Boolean(r.do_not_call),
       activePlan: r.active_plan || "free",
       createdAt: r.created_at,
     })),
     pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
+  });
+}
+
+// Handles GET /api/admin/members/:id — returns a member's full admin detail with masked phone.
+export async function getAdminMemberDetail(req, res) {
+  const id = req.params.id;
+  if (!/^\d+$/.test(id)) return sendError(res, "Invalid member ID.", 400);
+
+  const [[row]] = await pool.query(
+    `SELECT u.id, u.profile_code, u.profile_for, u.name, u.gender, u.dob, u.religion,
+            u.mobile, u.email, u.status, u.suspension_reason, u.rejection_reason,
+            u.do_not_call, u.do_not_call_reason, u.created_at,
+            p.height_cm, p.body_type, p.marital_status, p.mother_tongue, p.state, p.district, p.place,
+            p.pincode, p.house_name, p.landmark, p.map_link, p.address_visibility,
+            p.community, p.sub_community, p.education, p.college, p.occupation, p.employer,
+            p.income, p.work_location, p.father_occupation, p.mother_occupation, p.siblings,
+            p.family_type, p.family_status, p.star, p.rasi, p.dosham, p.time_of_birth,
+            p.place_of_birth, p.diet, p.smoking, p.drinking, p.about,
+            (SELECT s.plan_id FROM subscriptions s WHERE s.user_id = u.id AND s.status = 'active' AND s.expires_at > NOW() ORDER BY s.expires_at DESC LIMIT 1) AS active_plan
+       FROM users u
+       LEFT JOIN profiles p ON p.user_id = u.id
+      WHERE u.id = ? AND u.role = 'user'
+      LIMIT 1`,
+    [id],
+  );
+  if (!row) return sendError(res, "Member not found.", 404);
+
+  const [photos] = await pool.query(
+    "SELECT id, url, is_primary, status FROM photos WHERE user_id = ? ORDER BY is_primary DESC, id ASC",
+    [id],
+  );
+
+  return sendSuccess(res, {
+    member: {
+      id: String(row.id),
+      profileCode: row.profile_code || "",
+      profileFor: row.profile_for,
+      name: row.name,
+      gender: row.gender,
+      dob: row.dob,
+      religion: row.religion,
+      mobile: maskPhone(row.mobile),
+      email: row.email,
+      status: row.status,
+      suspensionReason: row.suspension_reason || null,
+      rejectionReason: row.rejection_reason || null,
+      doNotCall: Boolean(row.do_not_call),
+      doNotCallReason: row.do_not_call_reason || null,
+      activePlan: row.active_plan || "free",
+      heightCm: row.height_cm ? Number(row.height_cm) : null,
+      bodyType: row.body_type || "",
+      maritalStatus: row.marital_status || "Never married",
+      motherTongue: row.mother_tongue || "Malayalam",
+      state: row.state || "Kerala",
+      district: row.district || "",
+      place: row.place || "",
+      pincode: row.pincode || "",
+      houseName: row.house_name || "",
+      landmark: row.landmark || "",
+      mapLink: row.map_link || "",
+      addressVisibility: row.address_visibility || "Accepted matches only",
+      community: row.community || "",
+      subCommunity: row.sub_community || "",
+      education: row.education || "",
+      college: row.college || "",
+      occupation: row.occupation || "",
+      employer: row.employer || "",
+      income: row.income || "",
+      workLocation: row.work_location || "",
+      fatherOccupation: row.father_occupation || "",
+      motherOccupation: row.mother_occupation || "",
+      siblings: row.siblings || "",
+      familyType: row.family_type || "Nuclear",
+      familyStatus: row.family_status || "Middle class",
+      star: row.star || "",
+      rasi: row.rasi || "",
+      dosham: row.dosham || "No dosham",
+      timeOfBirth: row.time_of_birth || "",
+      placeOfBirth: row.place_of_birth || "",
+      diet: row.diet || "Vegetarian",
+      smoking: row.smoking || "No",
+      drinking: row.drinking || "No",
+      about: row.about || "",
+      photos: photos.map((p) => ({
+        id: String(p.id),
+        url: p.url,
+        isPrimary: Boolean(p.is_primary),
+        status: p.status,
+      })),
+      createdAt: row.created_at,
+    },
   });
 }
 
@@ -471,6 +566,13 @@ export async function handleAdminReport(req, res) {
   if (!report) return sendError(res, "Report not found.", 404);
 
   const { action, note } = parsed.data;
+  if (action === "suspend" && !hasPermission(req.admin, "profiles.suspend")) {
+    return sendError(
+      res,
+      "Permission denied. You need the 'profiles.suspend' permission to suspend a member.",
+      403,
+    );
+  }
   const nextStatus = action === "dismiss" ? "dismissed" : "resolved";
 
   await pool.query("UPDATE reports SET status = ?, handled_by = ? WHERE id = ?", [
