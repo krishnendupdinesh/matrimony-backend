@@ -111,13 +111,28 @@ export async function getOwnProfile(userId) {
 // Updates editable profile fields and queues sensitive changes (name, dob, gender) for admin review.
 export async function updateOwnProfile(userId, data) {
   const [[current]] = await pool.query(
-    "SELECT name, dob, gender, profile_for, religion, status FROM users WHERE id = ? LIMIT 1",
+    "SELECT name, dob, gender, email, profile_for, religion, status FROM users WHERE id = ? LIMIT 1",
     [userId],
   );
   if (!current) {
     const err = new Error("User not found.");
     err.statusCode = 404;
     throw err;
+  }
+
+  // Validate and check uniqueness when the member enters or updates their email address.
+  let nextEmail = current.email;
+  if (data.email && data.email !== current.email) {
+    const [[existingEmail]] = await pool.query(
+      "SELECT id FROM users WHERE email = ? AND id != ? LIMIT 1",
+      [data.email, userId],
+    );
+    if (existingEmail) {
+      const err = new Error("That email address is already registered to another account.");
+      err.statusCode = 409;
+      throw err;
+    }
+    nextEmail = data.email;
   }
 
   // Detect sensitive field changes that require admin review (only once account is approved).
@@ -146,20 +161,22 @@ export async function updateOwnProfile(userId, data) {
     // Update non-sensitive user fields (gender is never changed once already set).
     const nextProfileFor = data.profileFor || current.profile_for;
     const nextReligion = data.religion || current.religion;
-    await pool.query("UPDATE users SET profile_for = ?, religion = ?, gender = ? WHERE id = ?", [
+    await pool.query("UPDATE users SET profile_for = ?, religion = ?, gender = ?, email = ? WHERE id = ?", [
       nextProfileFor,
       nextReligion,
       nextGender,
+      nextEmail,
       userId,
     ]);
   } else {
-    // Pending / new accounts can set name, dob, and initial gender (only if currently unset).
+    // Pending / new accounts can set name, dob, email, and initial gender (only if currently unset).
     await pool.query(
-      "UPDATE users SET name = ?, dob = ?, gender = ?, profile_for = ?, religion = ? WHERE id = ?",
+      "UPDATE users SET name = ?, dob = ?, gender = ?, email = ?, profile_for = ?, religion = ? WHERE id = ?",
       [
         data.name || current.name,
         data.dob || currentDob,
         nextGender,
+        nextEmail,
         data.profileFor || current.profile_for,
         data.religion || current.religion,
         userId,

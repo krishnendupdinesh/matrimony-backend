@@ -17,6 +17,10 @@ const optionalHeight = z.preprocess(
 const updateProfileSchema = z.object({
   profileFor: z.string().trim().min(2).max(30).optional(),
   name: z.string().trim().min(2).max(100).optional(),
+  email: z.preprocess(
+    (v) => (v === "" || v === null || v === undefined ? undefined : String(v).trim().toLowerCase()),
+    z.string().email("Please enter a valid email address.").max(150).optional(),
+  ),
   gender: z
     .string()
     .trim()
