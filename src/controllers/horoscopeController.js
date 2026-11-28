@@ -1,4 +1,5 @@
 import { pool } from "../config/db.js";
+import { getOppositeGender } from "../utils/gender.js";
 import { isBlockedBetween } from "../utils/memberCard.js";
 import { calculatePorutham } from "../utils/porutham.js";
 import { sendError, sendSuccess } from "../utils/response.js";
@@ -13,6 +14,8 @@ export async function getHoroscopeMatch(req, res) {
     return sendError(res, "Choose another member to check horoscope compatibility.", 400);
   }
 
+  const oppositeGender = getOppositeGender(req.user.gender);
+
   const [[target]] = await pool.query(
     `SELECT u.id, u.name, u.gender, u.status, p.star, p.rasi
        FROM users u
@@ -22,11 +25,8 @@ export async function getHoroscopeMatch(req, res) {
     [memberId],
   );
 
-  if (!target || target.status !== "approved") {
+  if (!target || target.status !== "approved" || target.gender !== oppositeGender) {
     return sendError(res, "Member not found.", 404);
-  }
-  if (target.gender === req.user.gender) {
-    return sendError(res, "Horoscope matching is only available for opposite-gender profiles.", 403);
   }
   if (await isBlockedBetween(req.user.id, target.id)) {
     return sendError(res, "This profile is not available.", 403);

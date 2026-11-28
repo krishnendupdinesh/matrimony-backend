@@ -30,5 +30,6 @@ router.post("/saved-searches", requireAuth, requireApproved, postSavedSearch);
 router.delete("/saved-searches/:id", requireAuth, requireApproved, removeSavedSearch);
 
 router.get("/viewers", requireAuth, requireApproved, getViewers);
+router.get("/profile-views", requireAuth, requireApproved, getViewers);
 
 export default router;

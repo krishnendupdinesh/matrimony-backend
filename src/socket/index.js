@@ -50,7 +50,7 @@ export function setupSocketServer(httpServer) {
 
       const payload = jwt.verify(token, env.JWT_SECRET);
       const [[user]] = await pool.query(
-        "SELECT id, name, gender, status FROM users WHERE id = ? LIMIT 1",
+        "SELECT id, name, gender, status FROM users WHERE id = ? AND role = 'user' LIMIT 1",
         [payload.sub],
       );
       if (!user || user.status === "suspended" || user.status === "deactivated") {

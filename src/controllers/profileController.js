@@ -17,12 +17,6 @@ const optionalHeight = z.preprocess(
 const updateProfileSchema = z.object({
   profileFor: z.string().trim().min(2).max(30).optional(),
   name: z.string().trim().min(2).max(100).optional(),
-  gender: z
-    .string()
-    .trim()
-    .transform((v) => v.toLowerCase())
-    .pipe(z.enum(["male", "female"]))
-    .optional(),
   dob: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date of birth must be YYYY-MM-DD.").optional(),
   religion: z.string().trim().min(2).max(30).optional(),
   height: optionalHeight,

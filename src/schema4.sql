@@ -6,7 +6,8 @@ CREATE TABLE IF NOT EXISTS profile_views (
   viewed_user_id BIGINT NOT NULL,
   created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_views_viewed (viewed_user_id, created_at),
-  INDEX idx_views_viewer (viewer_id, created_at)
+  INDEX idx_views_viewer (viewer_id, created_at),
+  INDEX idx_views_pair_time (viewer_id, viewed_user_id, created_at)
 );
 
 CREATE TABLE IF NOT EXISTS saved_searches (

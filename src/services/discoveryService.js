@@ -1,6 +1,7 @@
 import { pool } from "../config/db.js";
 import { calculateAge } from "./authService.js";
 import { createNotification } from "./notificationService.js";
+import { getOppositeGender } from "../utils/gender.js";
 import {
   computeMatchScore,
   formatMemberCard,
@@ -17,6 +18,8 @@ export async function getMemberDetail(viewer, targetId) {
     err.statusCode = 400;
     throw err;
   }
+
+  const oppositeGender = getOppositeGender(viewer.gender);
 
   const [[target]] = await pool.query(
     `SELECT u.id, u.profile_code, u.profile_for, u.name, u.gender, u.dob, u.religion,
@@ -37,48 +40,54 @@ export async function getMemberDetail(viewer, targetId) {
     [targetId],
   );
 
-  if (!target || target.status !== "approved" || Number(target.hide_profile) === 1) {
+  // Return 404 for missing, unapproved, hidden, or same-gender profiles without leaking existence.
+  if (
+    !target ||
+    target.status !== "approved" ||
+    Number(target.hide_profile) === 1 ||
+    target.gender !== oppositeGender
+  ) {
     const err = new Error("Member profile not found.");
     err.statusCode = 404;
     throw err;
   }
 
-  if (target.gender === viewer.gender) {
-    const err = new Error("You can only view profiles of the opposite gender.");
-    err.statusCode = 403;
-    throw err;
-  }
-
   if (await isBlockedBetween(viewer.id, target.id)) {
-    const err = new Error("This profile is not available.");
-    err.statusCode = 403;
+    const err = new Error("Member profile not found.");
+    err.statusCode = 404;
     throw err;
   }
 
-  // Record the profile view.
-  await pool.query(
-    "INSERT INTO profile_views (viewer_id, viewed_user_id) VALUES (?, ?)",
-    [viewer.id, target.id],
-  );
-
-  // Notify the viewed member at most once per 24 hours per viewer if enabled.
-  if (Number(target.notify_profile_views) === 1) {
-    const [[recentNotif]] = await pool.query(
-      `SELECT id FROM notifications
-        WHERE user_id = ? AND kind = 'profile_view' AND link = ?
-          AND created_at > DATE_SUB(NOW(), INTERVAL 1 DAY)
+  // Record the view and notify the owner at most once per 24 hours per viewer.
+  // Never fail the profile response if view tracking or notification delivery errors.
+  try {
+    const [[recentView]] = await pool.query(
+      `SELECT id FROM profile_views
+        WHERE viewer_id = ? AND viewed_user_id = ?
+          AND created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)
         LIMIT 1`,
-      [target.id, `/profile/${viewer.id}`],
+      [viewer.id, target.id],
     );
-    if (!recentNotif) {
-      await createNotification({
-        userId: target.id,
-        kind: "profile_view",
-        title: "Profile viewed",
-        body: `${viewer.name} viewed your profile.`,
-        link: `/profile/${viewer.id}`,
-      });
+
+    if (!recentView) {
+      await pool.query(
+        "INSERT INTO profile_views (viewer_id, viewed_user_id) VALUES (?, ?)",
+        [viewer.id, target.id],
+      );
+
+      if (Number(target.notify_profile_views) === 1) {
+        const firstName = String(viewer.name || "Someone").trim().split(/\s+/)[0] || "Someone";
+        await createNotification({
+          userId: target.id,
+          kind: "profile_view",
+          title: "Someone viewed your profile",
+          body: `${firstName} viewed your profile`,
+          link: `/profile/${viewer.id}`,
+        });
+      }
     }
+  } catch (err) {
+    console.error("Failed to record profile view or send notification:", err.message);
   }
 
   const [photos] = await pool.query(
@@ -274,7 +283,7 @@ export async function savePreferences(userId, data) {
 
 // Returns paginated opposite-gender approved matches ordered by preference match score.
 export async function getRecommendedMatches(viewer, page = 1, limit = 12) {
-  const oppositeGender = viewer.gender === "male" ? "female" : "male";
+  const oppositeGender = getOppositeGender(viewer.gender);
   const [[prefs]] = await pool.query(
     "SELECT * FROM partner_preferences WHERE user_id = ? LIMIT 1",
     [viewer.id],
@@ -324,7 +333,7 @@ export async function getRecommendedMatches(viewer, page = 1, limit = 12) {
 
 // Searches opposite-gender approved members with dynamic parameterized filters, sorting, and pagination.
 export async function searchMembers(viewer, filters) {
-  const oppositeGender = viewer.gender === "male" ? "female" : "male";
+  const oppositeGender = getOppositeGender(viewer.gender);
   const where = [
     "u.role = 'user'",
     "u.status = 'approved'",
@@ -457,7 +466,7 @@ export async function searchMembers(viewer, filters) {
 // Looks up a single opposite-gender approved member by their Sammatham profile code (e.g. SM100001).
 export async function searchByProfileCode(viewer, profileCode) {
   const cleanCode = profileCode.trim().toUpperCase();
-  const oppositeGender = viewer.gender === "male" ? "female" : "male";
+  const oppositeGender = getOppositeGender(viewer.gender);
 
   const [[row]] = await pool.query(
     `SELECT u.id, u.profile_code, u.name, u.gender, u.dob, u.religion,

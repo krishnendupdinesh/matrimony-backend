@@ -132,9 +132,6 @@ export async function updateOwnProfile(userId, data) {
     if (data.dob && data.dob !== currentDob) {
       sensitiveChanges.dob = { before: currentDob, after: data.dob };
     }
-    if (data.gender && data.gender !== current.gender) {
-      sensitiveChanges.gender = { before: current.gender, after: data.gender };
-    }
 
     if (Object.keys(sensitiveChanges).length > 0) {
       await pool.query(
@@ -143,7 +140,7 @@ export async function updateOwnProfile(userId, data) {
       );
     }
 
-    // Update non-sensitive user fields.
+    // Update non-sensitive user fields (gender is locked after registration).
     const nextProfileFor = data.profileFor || current.profile_for;
     const nextReligion = data.religion || current.religion;
     await pool.query("UPDATE users SET profile_for = ?, religion = ? WHERE id = ?", [
@@ -152,13 +149,12 @@ export async function updateOwnProfile(userId, data) {
       userId,
     ]);
   } else {
-    // Pending / new accounts can directly set name, dob, and gender while completing their profile.
+    // Pending / new accounts can update name and dob, but gender is locked after registration.
     await pool.query(
-      "UPDATE users SET name = ?, dob = ?, gender = ?, profile_for = ?, religion = ? WHERE id = ?",
+      "UPDATE users SET name = ?, dob = ?, profile_for = ?, religion = ? WHERE id = ?",
       [
         data.name || current.name,
         data.dob || currentDob,
-        data.gender || current.gender,
         data.profileFor || current.profile_for,
         data.religion || current.religion,
         userId,
