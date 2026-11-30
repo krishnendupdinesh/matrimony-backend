@@ -83,13 +83,29 @@ export async function sendInterest(sender, receiverId, note = "") {
   }
 
   const [[existing]] = await pool.query(
-    "SELECT id, status FROM interests WHERE sender_id = ? AND receiver_id = ? LIMIT 1",
-    [sender.id, receiver.id],
+    `SELECT id, sender_id, status FROM interests
+      WHERE (sender_id = ? AND receiver_id = ?)
+         OR (sender_id = ? AND receiver_id = ?)
+      ORDER BY id DESC
+      LIMIT 1`,
+    [sender.id, receiver.id, receiver.id, sender.id],
   );
   if (existing) {
-    const err = new Error("You have already sent an interest to this member.");
-    err.statusCode = 409;
-    throw err;
+    if (existing.status === "accepted") {
+      const err = new Error("You are already connected with this member.");
+      err.statusCode = 409;
+      throw err;
+    }
+    if (String(existing.sender_id) === String(sender.id)) {
+      const err = new Error("You have already sent an interest to this member.");
+      err.statusCode = 409;
+      throw err;
+    }
+    if (existing.status === "pending") {
+      const err = new Error("This member already sent you an interest. Accept it from your Interests page.");
+      err.statusCode = 409;
+      throw err;
+    }
   }
 
   await pool.query(
