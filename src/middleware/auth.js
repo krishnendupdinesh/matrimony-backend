@@ -8,10 +8,22 @@ import {
 import { ADMIN_COOKIE, MEMBER_COOKIE } from "../utils/cookies.js";
 import { sendError } from "../utils/response.js";
 
-// Verifies the member JWT cookie, loads the user from DB, and attaches req.user.
+// Extracts a member JWT from either the httpOnly session cookie or Authorization Bearer header.
+function extractMemberToken(req) {
+  if (req.cookies?.[MEMBER_COOKIE]) {
+    return req.cookies[MEMBER_COOKIE];
+  }
+  const authHeader = req.get("authorization") || "";
+  if (authHeader.startsWith("Bearer ")) {
+    return authHeader.slice(7).trim();
+  }
+  return "";
+}
+
+// Verifies the member JWT, loads the user from DB, and attaches req.user.
 export async function requireAuth(req, res, next) {
   try {
-    const token = req.cookies?.[MEMBER_COOKIE];
+    const token = extractMemberToken(req);
     if (!token) {
       return sendError(res, "Authentication required. Please sign in.", 401);
     }

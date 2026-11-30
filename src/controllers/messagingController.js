@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   getConversationMessages,
+  getUnreadMessageCount,
   listConversations,
   markConversationRead,
   sendMessage,
@@ -11,23 +12,24 @@ const sendMessageSchema = z.object({
   body: z.string().trim().min(1, "Message cannot be empty.").max(2000, "Message max 2000 characters."),
 });
 
-// Handles GET /api/conversations — lists conversations for the signed-in member.
+// Handles GET /api/chat/conversations — lists conversations for the signed-in member (supports ?q=).
 export async function getConversations(req, res) {
-  const conversations = await listConversations(req.user.id);
+  const q = typeof req.query.q === "string" ? req.query.q : "";
+  const conversations = await listConversations(req.user.id, q);
   return sendSuccess(res, { conversations });
 }
 
-// Handles GET /api/conversations/:id/messages — returns paginated messages in a conversation.
+// Handles GET /api/chat/conversations/:id/messages — returns cursor-paginated messages (?before=&limit=30).
 export async function getMessages(req, res) {
   if (!/^\d+$/.test(req.params.id)) return sendError(res, "Invalid conversation ID.", 400);
 
-  const page = Math.max(1, Number(req.query.page) || 1);
+  const before = typeof req.query.before === "string" ? req.query.before : null;
   const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 30));
-  const data = await getConversationMessages(req.user.id, req.params.id, page, limit);
+  const data = await getConversationMessages(req.user.id, req.params.id, { before, limit });
   return sendSuccess(res, data);
 }
 
-// Handles POST /api/conversations/:id/messages — sends a message in a conversation.
+// Handles POST /api/chat/conversations/:id/messages — sends a message in a conversation via REST.
 export async function postMessage(req, res) {
   if (!/^\d+$/.test(req.params.id)) return sendError(res, "Invalid conversation ID.", 400);
 
@@ -38,10 +40,16 @@ export async function postMessage(req, res) {
   return sendSuccess(res, { message }, 201);
 }
 
-// Handles PATCH /api/conversations/:id/read — marks the other member's messages as read.
-export async function patchConversationRead(req, res) {
+// Handles POST /api/chat/conversations/:id/read — marks the other member's messages as seen.
+export async function postConversationRead(req, res) {
   if (!/^\d+$/.test(req.params.id)) return sendError(res, "Invalid conversation ID.", 400);
 
   const result = await markConversationRead(req.user.id, req.params.id);
   return sendSuccess(res, result);
+}
+
+// Handles GET /api/chat/unread-count — returns total unread messages for the navbar badge.
+export async function getUnreadCount(req, res) {
+  const unreadCount = await getUnreadMessageCount(req.user.id);
+  return sendSuccess(res, { unreadCount });
 }

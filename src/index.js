@@ -67,7 +67,7 @@ app.get("/health/db", async (_req, res) => {
 // API routes
 app.use("/api/auth", authRoutes);
 app.use("/api/profile", profileRoutes);
-app.use("/api/conversations", messagingRoutes);
+app.use("/api/chat", messagingRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/horoscope", horoscopeRoutes);
 app.use("/api/admin", adminRoutes);

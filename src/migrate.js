@@ -37,6 +37,7 @@ await runSchemaFile("./schema2.sql");
 await runSchemaFile("./schema3.sql");
 await runSchemaFile("./schema4.sql");
 await runSchemaFile("./schema5.sql");
+await runSchemaFile("./schema6.sql");
 
 // Incremental column additions and status enum updates for existing databases.
 const alters = [
@@ -69,6 +70,14 @@ const alters = [
   "ALTER TABLE reviews ADD COLUMN photo_position VARCHAR(30) NOT NULL DEFAULT '50% 30%'",
   "ALTER TABLE reviews ADD COLUMN photo_zoom DECIMAL(3,2) NOT NULL DEFAULT 1.00",
   "ALTER TABLE reviews ADD COLUMN photo_height INT NOT NULL DEFAULT 240",
+  // Live chat: last message metadata, delivery/seen status, and user presence last_seen.
+  "ALTER TABLE users ADD COLUMN last_seen TIMESTAMP NULL",
+  "ALTER TABLE conversations ADD COLUMN last_message_id BIGINT NULL",
+  "ALTER TABLE conversations ADD COLUMN last_message_at TIMESTAMP NULL",
+  "ALTER TABLE messages ADD COLUMN receiver_id BIGINT NULL",
+  "ALTER TABLE messages ADD COLUMN status ENUM('sent','delivered','seen') NOT NULL DEFAULT 'sent'",
+  "ALTER TABLE messages ADD COLUMN delivered_at TIMESTAMP NULL",
+  "ALTER TABLE messages ADD COLUMN seen_at TIMESTAMP NULL",
 ];
 
 for (const statement of alters) {
@@ -87,12 +96,41 @@ const indexes = [
   "CREATE INDEX idx_orders_user_status ON orders (user_id, status, created_at)",
   "CREATE INDEX idx_notif_user_read ON notifications (user_id, read_at, created_at)",
   "CREATE INDEX idx_msg_conv_read ON messages (conversation_id, read_at)",
+  "CREATE INDEX idx_msg_receiver_status ON messages (receiver_id, status)",
+  "CREATE INDEX idx_conv_last_msg ON conversations (last_message_at)",
   "CREATE INDEX idx_audit_admin ON audit_logs (admin_id, created_at)",
 ];
 
 for (const statement of indexes) {
   await runSafeAlter(statement);
 }
+
+// Backfill receiver_id and seen status for any pre-existing messages.
+await pool.query(
+  `UPDATE messages m
+     JOIN conversations c ON c.id = m.conversation_id
+      SET m.receiver_id = IF(m.sender_id = c.user_a, c.user_b, c.user_a)
+    WHERE m.receiver_id IS NULL`,
+);
+await pool.query(
+  `UPDATE messages
+      SET status = 'seen', seen_at = COALESCE(seen_at, read_at)
+    WHERE read_at IS NOT NULL AND status != 'seen'`,
+);
+await pool.query(
+  `UPDATE conversations c
+      SET c.last_message_id = (
+            SELECT m.id FROM messages m
+             WHERE m.conversation_id = c.id
+             ORDER BY m.created_at DESC, m.id DESC LIMIT 1
+          ),
+          c.last_message_at = (
+            SELECT m.created_at FROM messages m
+             WHERE m.conversation_id = c.id
+             ORDER BY m.created_at DESC, m.id DESC LIMIT 1
+          )
+    WHERE c.last_message_id IS NULL`,
+);
 
 // Backfill admin_role and migrate legacy roles (moderator, support -> sales_support).
 await pool.query(

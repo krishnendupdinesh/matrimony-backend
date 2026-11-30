@@ -6,12 +6,14 @@ const REQUIRED_VARS = [
   "DB_PASSWORD",
   "DB_NAME",
   "JWT_SECRET",
-  "FRONTEND_ORIGIN",
 ];
 
 // Checks that all mandatory environment variables are present, exiting cleanly if any are missing.
 export function validateEnv() {
   const missing = REQUIRED_VARS.filter((name) => !process.env[name] || !process.env[name].trim());
+  if (!process.env.FRONTEND_URL?.trim() && !process.env.FRONTEND_ORIGIN?.trim()) {
+    missing.push("FRONTEND_URL");
+  }
   if (missing.length > 0) {
     console.error(`Missing required environment variables: ${missing.join(", ")}`);
     console.error("Set them in your host environment (e.g. Render dashboard) or in a local .env file.");
@@ -21,19 +23,22 @@ export function validateEnv() {
 
 const isProduction = process.env.NODE_ENV === "production";
 
-// Parse FRONTEND_ORIGIN as a single origin or a comma-separated list, trimmed without trailing slashes.
-const rawFrontendOrigin = process.env.FRONTEND_ORIGIN || "http://localhost:3000";
-const allowedOrigins = rawFrontendOrigin
+// Allow FRONTEND_URL (Vercel domain), optional FRONTEND_ORIGIN, plus http://localhost:3000.
+const rawOrigins = [process.env.FRONTEND_URL || "", process.env.FRONTEND_ORIGIN || ""]
+  .join(",")
   .split(",")
   .map((origin) => origin.trim().replace(/\/+$/, ""))
   .filter(Boolean);
+
+const allowedOrigins = Array.from(new Set([...rawOrigins, "http://localhost:3000"]));
 
 export const env = {
   NODE_ENV: process.env.NODE_ENV || "development",
   isProduction,
   PORT: Number(process.env.PORT || 5000),
-  FRONTEND_ORIGIN: allowedOrigins[0] || "http://localhost:3000",
-  ALLOWED_ORIGINS: allowedOrigins.length > 0 ? allowedOrigins : ["http://localhost:3000"],
+  FRONTEND_URL: rawOrigins[0] || "http://localhost:3000",
+  FRONTEND_ORIGIN: rawOrigins[0] || "http://localhost:3000",
+  ALLOWED_ORIGINS: allowedOrigins,
 
   JWT_SECRET: process.env.JWT_SECRET || "",
   ADMIN_JWT_SECRET: process.env.ADMIN_JWT_SECRET || process.env.JWT_SECRET || "",
