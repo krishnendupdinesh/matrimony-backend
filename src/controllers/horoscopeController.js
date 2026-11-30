@@ -17,7 +17,7 @@ export async function getHoroscopeMatch(req, res) {
   const oppositeGender = getOppositeGender(req.user.gender);
 
   const [[target]] = await pool.query(
-    `SELECT u.id, u.name, u.gender, u.status, p.star, p.rasi
+    `SELECT u.id, u.profile_code, u.name, u.gender, u.status, p.star, p.rasi, p.dosham
        FROM users u
        LEFT JOIN profiles p ON p.user_id = u.id
       WHERE u.id = ? AND u.role = 'user'
@@ -33,7 +33,7 @@ export async function getHoroscopeMatch(req, res) {
   }
 
   const [[selfProfile]] = await pool.query(
-    "SELECT star, rasi FROM profiles WHERE user_id = ? LIMIT 1",
+    "SELECT star, rasi, dosham FROM profiles WHERE user_id = ? LIMIT 1",
     [req.user.id],
   );
 
@@ -53,7 +53,14 @@ export async function getHoroscopeMatch(req, res) {
 
   return sendSuccess(res, {
     memberId: String(target.id),
+    memberProfileCode: target.profile_code || "",
     memberName: target.name,
+    memberStar: target.star || "",
+    memberRasi: target.rasi || "",
+    memberDosham: target.dosham || "No dosham",
+    selfStar: selfProfile?.star || "",
+    selfRasi: selfProfile?.rasi || "",
+    selfDosham: selfProfile?.dosham || "No dosham",
     horoscope: match,
   });
 }
