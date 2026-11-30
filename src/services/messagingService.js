@@ -5,6 +5,62 @@ import { createNotification } from "./notificationService.js";
 
 const MAX_MESSAGE_LENGTH = 2000;
 
+// Idempotently ensures the live chat columns and indexes exist on startup (safe on TiDB/MySQL).
+export async function ensureChatSchema() {
+  const statements = [
+    "ALTER TABLE users ADD COLUMN last_seen TIMESTAMP NULL",
+    "ALTER TABLE conversations ADD COLUMN last_message_id BIGINT NULL",
+    "ALTER TABLE conversations ADD COLUMN last_message_at TIMESTAMP NULL",
+    "ALTER TABLE messages ADD COLUMN receiver_id BIGINT NULL",
+    "ALTER TABLE messages ADD COLUMN status ENUM('sent','delivered','seen') NOT NULL DEFAULT 'sent'",
+    "ALTER TABLE messages ADD COLUMN delivered_at TIMESTAMP NULL",
+    "ALTER TABLE messages ADD COLUMN seen_at TIMESTAMP NULL",
+    "CREATE INDEX idx_msg_receiver_status ON messages (receiver_id, status)",
+    "CREATE INDEX idx_conv_last_msg ON conversations (last_message_at)",
+  ];
+
+  const ignorable = new Set(["ER_DUP_FIELDNAME", "ER_DUP_KEYNAME", "ER_CANT_DROP_FIELD_OR_KEY"]);
+  for (const sql of statements) {
+    try {
+      await pool.query(sql);
+    } catch (err) {
+      if (!ignorable.has(err?.code)) {
+        console.error("Chat schema auto-migration warning:", err?.message || err);
+      }
+    }
+  }
+
+  try {
+    await pool.query(
+      `UPDATE messages m
+         JOIN conversations c ON c.id = m.conversation_id
+          SET m.receiver_id = IF(m.sender_id = c.user_a, c.user_b, c.user_a)
+        WHERE m.receiver_id IS NULL`,
+    );
+    await pool.query(
+      `UPDATE messages
+          SET status = 'seen', seen_at = COALESCE(seen_at, read_at)
+        WHERE read_at IS NOT NULL AND status != 'seen'`,
+    );
+    await pool.query(
+      `UPDATE conversations c
+          SET c.last_message_id = (
+                SELECT m.id FROM messages m
+                 WHERE m.conversation_id = c.id
+                 ORDER BY m.created_at DESC, m.id DESC LIMIT 1
+              ),
+              c.last_message_at = (
+                SELECT m.created_at FROM messages m
+                 WHERE m.conversation_id = c.id
+                 ORDER BY m.created_at DESC, m.id DESC LIMIT 1
+              )
+        WHERE c.last_message_id IS NULL`,
+    );
+  } catch (err) {
+    console.error("Chat schema backfill warning:", err?.message || err);
+  }
+}
+
 // Formats a full name into "First L." (e.g. "Divya Krishnan" -> "Divya K.").
 export function formatShortName(fullName = "") {
   const parts = String(fullName).trim().split(/\s+/).filter(Boolean);
@@ -122,34 +178,36 @@ export async function listConversations(userId, searchQuery = "") {
               OR (b.blocker_id = u.id AND b.blocked_id = ?)
         )
         ${searchClause}
-      ORDER BY COALESCE(last_msg_created_at, c.last_message_at, c.created_at) DESC`,
+      ORDER BY COALESCE(c.last_message_at, c.created_at) DESC`,
     params,
   );
 
-  return rows.map((r) => {
-    const showOnline = Number(r.show_online_status) !== 0;
-    const showLastSeen = Number(r.show_last_seen) !== 0;
-    const location = [r.other_place, r.other_district].filter(Boolean).join(", ");
-    const subtitle = [r.other_occupation, location].filter(Boolean).join(" · ");
+  return rows
+    .map((r) => {
+      const showOnline = Number(r.show_online_status) !== 0;
+      const showLastSeen = Number(r.show_last_seen) !== 0;
+      const location = [r.other_place, r.other_district].filter(Boolean).join(", ");
+      const subtitle = [r.other_occupation, location].filter(Boolean).join(" · ");
 
-    return {
-      id: String(r.conversation_id),
-      member: {
-        id: String(r.other_id),
-        name: formatShortName(r.other_name),
-        fullName: r.other_name,
-        profileCode: r.other_profile_code || "",
-        subtitle,
-        avatarUrl: r.other_avatar || null,
-        online: showOnline ? isUserOnline(r.other_id) : false,
-        lastSeen: showLastSeen ? r.other_last_seen || null : null,
-      },
-      lastMessage: r.last_message || null,
-      lastMessageSenderId: r.last_message_sender_id ? String(r.last_message_sender_id) : null,
-      lastMessageAt: r.last_msg_created_at || r.conv_last_message_at || r.conversation_created_at,
-      unreadCount: Number(r.unread_count || 0),
-    };
-  });
+      return {
+        id: String(r.conversation_id),
+        member: {
+          id: String(r.other_id),
+          name: formatShortName(r.other_name),
+          fullName: r.other_name,
+          profileCode: r.other_profile_code || "",
+          subtitle,
+          avatarUrl: r.other_avatar || null,
+          online: showOnline ? isUserOnline(r.other_id) : false,
+          lastSeen: showLastSeen ? r.other_last_seen || null : null,
+        },
+        lastMessage: r.last_message || null,
+        lastMessageSenderId: r.last_message_sender_id ? String(r.last_message_sender_id) : null,
+        lastMessageAt: r.last_msg_created_at || r.conv_last_message_at || r.conversation_created_at,
+        unreadCount: Number(r.unread_count || 0),
+      };
+    })
+    .sort((a, b) => new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime());
 }
 
 // Returns cursor-paginated messages in a conversation (newest page first, ordered chronologically for display).
