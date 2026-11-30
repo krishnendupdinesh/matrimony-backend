@@ -78,6 +78,8 @@ const alters = [
   "ALTER TABLE messages ADD COLUMN status ENUM('sent','delivered','seen') NOT NULL DEFAULT 'sent'",
   "ALTER TABLE messages ADD COLUMN delivered_at TIMESTAMP NULL",
   "ALTER TABLE messages ADD COLUMN seen_at TIMESTAMP NULL",
+  // Ad banner placement (hero carousel vs bottom horizontal ad cards).
+  "ALTER TABLE banners ADD COLUMN placement ENUM('hero','bottom') NOT NULL DEFAULT 'hero'",
 ];
 
 for (const statement of alters) {

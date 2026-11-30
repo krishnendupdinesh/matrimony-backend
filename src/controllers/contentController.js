@@ -12,6 +12,19 @@ import { formatZodError, sendError, sendSuccess } from "../utils/response.js";
 const CONTENT_FOLDER = "sammatham/content";
 const ANNOUNCEMENT_BATCH_SIZE = 200;
 
+// Idempotently ensures the banners.placement column exists on startup (safe on TiDB/MySQL).
+export async function ensureBannerSchema() {
+  try {
+    await pool.query(
+      "ALTER TABLE banners ADD COLUMN placement ENUM('hero','bottom') NOT NULL DEFAULT 'hero'",
+    );
+  } catch (err) {
+    if (err?.code !== "ER_DUP_FIELDNAME") {
+      console.error("Banner schema auto-migration warning:", err?.message || err);
+    }
+  }
+}
+
 // Parses boolean values from either JSON booleans or multipart form strings.
 function parseBool(val, fallback) {
   if (val === undefined || val === null || val === "") return fallback;
@@ -51,6 +64,7 @@ const bannerSchema = z.object({
   subtitle: z.string().trim().max(300).optional().default(""),
   link: z.string().trim().max(500).optional().default(""),
   imageUrl: z.string().trim().max(500).optional().default(""),
+  placement: z.enum(["hero", "bottom"]).optional().default("hero"),
   active: z.union([z.boolean(), z.string()]).optional(),
   sortOrder: z.coerce.number().int().optional().default(0),
   startAt: z.string().trim().nullable().optional(),
@@ -92,6 +106,7 @@ function formatBanner(r) {
     imageUrl: r.image_url || "",
     publicId: r.public_id || null,
     link: r.link || "",
+    placement: r.placement === "bottom" ? "bottom" : "hero",
     active: Boolean(r.active),
     sortOrder: Number(r.sort_order || 0),
     startAt: r.start_at,
@@ -144,14 +159,26 @@ function formatAnnouncement(r) {
 // ========== PUBLIC READ ENDPOINTS (NO LOGIN) ==========
 
 // Handles GET /api/content/banners — returns active banners within their start/end schedule.
-export async function listPublicBanners(_req, res) {
+export async function listPublicBanners(req, res) {
+  const placement = req.query.placement === "hero" || req.query.placement === "bottom"
+    ? req.query.placement
+    : null;
+  const params = [];
+  let placementClause = "";
+  if (placement) {
+    placementClause = " AND placement = ?";
+    params.push(placement);
+  }
+
   const [rows] = await pool.query(
-    `SELECT id, title, subtitle, image_url, public_id, link, active, sort_order, start_at, end_at, created_at
+    `SELECT id, title, subtitle, image_url, public_id, link, placement, active, sort_order, start_at, end_at, created_at
        FROM banners
       WHERE active = 1
         AND (start_at IS NULL OR start_at <= NOW())
         AND (end_at IS NULL OR end_at >= NOW())
+        ${placementClause}
       ORDER BY sort_order ASC, id DESC`,
+    params,
   );
   return sendSuccess(res, { banners: rows.map(formatBanner) });
 }
@@ -210,14 +237,15 @@ export async function createBanner(req, res) {
   const active = parseBool(parsed.data.active, true);
 
   await pool.query(
-    `INSERT INTO banners (title, subtitle, image_url, public_id, link, active, sort_order, start_at, end_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO banners (title, subtitle, image_url, public_id, link, placement, active, sort_order, start_at, end_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       parsed.data.title,
       parsed.data.subtitle,
       imageUrl,
       publicId,
       parsed.data.link,
+      parsed.data.placement,
       active ? 1 : 0,
       parsed.data.sortOrder,
       startAt,
@@ -275,7 +303,7 @@ export async function updateBanner(req, res) {
 
   await pool.query(
     `UPDATE banners
-        SET title = ?, subtitle = ?, image_url = ?, public_id = ?, link = ?,
+        SET title = ?, subtitle = ?, image_url = ?, public_id = ?, link = ?, placement = ?,
             active = ?, sort_order = ?, start_at = ?, end_at = ?
       WHERE id = ?`,
     [
@@ -284,6 +312,7 @@ export async function updateBanner(req, res) {
       imageUrl,
       publicId,
       parsed.data.link ?? existing.link,
+      parsed.data.placement ?? existing.placement ?? "hero",
       nextActive ? 1 : 0,
       parsed.data.sortOrder ?? existing.sort_order,
       startAt,

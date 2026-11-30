@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS banners (
   image_url  VARCHAR(500) NOT NULL DEFAULT '',
   public_id  VARCHAR(255) NULL,
   link       VARCHAR(500) NOT NULL DEFAULT '',
+  placement  ENUM('hero','bottom') NOT NULL DEFAULT 'hero',
   active     BOOLEAN NOT NULL DEFAULT TRUE,
   sort_order INT NOT NULL DEFAULT 0,
   start_at   TIMESTAMP NULL,

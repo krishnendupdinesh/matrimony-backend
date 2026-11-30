@@ -21,6 +21,7 @@ import profileRoutes from "./routes/profileRoutes.js";
 import settingsRoutes from "./routes/settingsRoutes.js";
 import socialRoutes from "./routes/socialRoutes.js";
 import { closeSocketServer, setupSocketServer } from "./socket/index.js";
+import { ensureBannerSchema } from "./controllers/contentController.js";
 import { ensureChatSchema } from "./services/messagingService.js";
 import { sendError, sendSuccess } from "./utils/response.js";
 
@@ -108,8 +109,8 @@ process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 
 const HOST = "0.0.0.0";
-ensureChatSchema()
-  .catch((err) => console.error("Failed to ensure chat schema on startup:", err))
+Promise.all([ensureChatSchema(), ensureBannerSchema()])
+  .catch((err) => console.error("Failed to ensure startup schemas:", err))
   .finally(() => {
     httpServer.listen(env.PORT, HOST, () => {
       console.log(`Sammatham API running on http://${HOST}:${env.PORT} (${env.NODE_ENV})`);
