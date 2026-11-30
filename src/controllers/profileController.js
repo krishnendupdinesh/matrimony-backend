@@ -14,7 +14,7 @@ const optionalHeight = z.preprocess(
   z.coerce.number().int().min(100).max(240).optional(),
 );
 
-const updateProfileSchema = z.object({
+export const updateProfileSchema = z.object({
   profileFor: z.string().trim().min(2).max(30).optional(),
   name: z.string().trim().min(2).max(100).optional(),
   email: z.preprocess(

@@ -29,8 +29,8 @@ export async function sendPasswordResetEmail(toEmail, resetLink) {
   await transporter.sendMail({
     from: env.SMTP_FROM,
     to: toEmail,
-    subject: "Reset your Sammatham password",
-    text: `You requested a password reset for your Sammatham account.\n\nOpen this link within 30 minutes to choose a new password:\n${resetLink}\n\nIf you did not request this, you can safely ignore this email.`,
-    html: `<p>You requested a password reset for your <strong>Sammatham</strong> account.</p><p><a href="${resetLink}">Click here to reset your password</a> (valid for 30 minutes).</p><p>If you did not request this, you can safely ignore this email.</p>`,
+    subject: "Reset your Manasammatham password",
+    text: `You requested a password reset for your Manasammatham account.\n\nOpen this link within 30 minutes to choose a new password:\n${resetLink}\n\nIf you did not request this, you can safely ignore this email.`,
+    html: `<p>You requested a password reset for your <strong>Manasammatham</strong> account.</p><p><a href="${resetLink}">Click here to reset your password</a> (valid for 30 minutes).</p><p>If you did not request this, you can safely ignore this email.</p>`,
   });
 }

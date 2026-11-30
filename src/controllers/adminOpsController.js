@@ -2,6 +2,7 @@ import { z } from "zod";
 import { pool } from "../config/db.js";
 import { hasPermission } from "../config/permissions.js";
 import { logAdminAction } from "../services/auditService.js";
+import { getPreferences } from "../services/discoveryService.js";
 import { createNotification } from "../services/notificationService.js";
 import { refundOrderAsAdmin } from "../services/paymentService.js";
 import { maskPhone } from "../utils/phone.js";
@@ -276,6 +277,7 @@ export async function getAdminMemberDetail(req, res) {
             p.income, p.work_location, p.father_occupation, p.mother_occupation, p.siblings,
             p.family_type, p.family_status, p.star, p.rasi, p.dosham, p.time_of_birth,
             p.place_of_birth, p.diet, p.smoking, p.drinking, p.about,
+            p.edited_by_staff_at, p.horoscope_url,
             (SELECT s.plan_id FROM subscriptions s WHERE s.user_id = u.id AND s.status = 'active' AND s.expires_at > NOW() ORDER BY s.expires_at DESC LIMIT 1) AS active_plan
        FROM users u
        LEFT JOIN profiles p ON p.user_id = u.id
@@ -290,6 +292,18 @@ export async function getAdminMemberDetail(req, res) {
     [id],
   );
 
+  const [[idDoc]] = await pool.query(
+    "SELECT id, status, reviewed_at FROM id_documents WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+    [id],
+  );
+
+  const [pendingEdits] = await pool.query(
+    "SELECT id, changes_json, status, created_at FROM profile_edit_requests WHERE user_id = ? AND status = 'pending' ORDER BY created_at DESC",
+    [id],
+  );
+
+  const partnerPreferences = await getPreferences(id);
+
   return sendSuccess(res, {
     member: {
       id: String(row.id),
@@ -297,7 +311,7 @@ export async function getAdminMemberDetail(req, res) {
       profileFor: row.profile_for,
       name: row.name,
       gender: row.gender,
-      dob: row.dob,
+      dob: row.dob instanceof Date ? row.dob.toISOString().slice(0, 10) : row.dob ? String(row.dob).slice(0, 10) : "",
       religion: row.religion,
       mobile: maskPhone(row.mobile),
       email: row.email,
@@ -341,6 +355,18 @@ export async function getAdminMemberDetail(req, res) {
       smoking: row.smoking || "No",
       drinking: row.drinking || "No",
       about: row.about || "",
+      editedByStaffAt: row.edited_by_staff_at || null,
+      horoscopeUrl: row.horoscope_url || null,
+      partnerPreferences,
+      idVerification: idDoc
+        ? { id: String(idDoc.id), status: idDoc.status, reviewedAt: idDoc.reviewed_at }
+        : { status: "not_submitted" },
+      pendingEditRequests: pendingEdits.map((e) => ({
+        id: String(e.id),
+        changes: typeof e.changes_json === "string" ? JSON.parse(e.changes_json) : e.changes_json,
+        status: e.status,
+        createdAt: e.created_at,
+      })),
       photos: photos.map((p) => ({
         id: String(p.id),
         url: p.url,
@@ -410,7 +436,7 @@ export async function unsuspendMember(req, res) {
     userId: target.id,
     kind: "account",
     title: "Account restored",
-    body: "Your Sammatham account has been unsuspended and is active again.",
+    body: "Your Manasammatham account has been unsuspended and is active again.",
     link: "/dashboard",
   });
 

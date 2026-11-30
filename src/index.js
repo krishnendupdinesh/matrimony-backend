@@ -23,6 +23,7 @@ import socialRoutes from "./routes/socialRoutes.js";
 import { closeSocketServer, setupSocketServer } from "./socket/index.js";
 import { ensureBannerSchema } from "./controllers/contentController.js";
 import { ensureChatSchema } from "./services/messagingService.js";
+import { ensureProfileStaffSchema } from "./services/profileService.js";
 import { sendError, sendSuccess } from "./utils/response.js";
 
 // Fail fast on startup if required environment variables are missing.
@@ -109,10 +110,10 @@ process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 
 const HOST = "0.0.0.0";
-Promise.all([ensureChatSchema(), ensureBannerSchema()])
+Promise.all([ensureChatSchema(), ensureBannerSchema(), ensureProfileStaffSchema()])
   .catch((err) => console.error("Failed to ensure startup schemas:", err))
   .finally(() => {
     httpServer.listen(env.PORT, HOST, () => {
-      console.log(`Sammatham API running on http://${HOST}:${env.PORT} (${env.NODE_ENV})`);
+      console.log(`Manasammatham API running on http://${HOST}:${env.PORT} (${env.NODE_ENV})`);
     });
   });

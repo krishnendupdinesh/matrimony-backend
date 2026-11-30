@@ -463,7 +463,7 @@ export async function searchMembers(viewer, filters) {
   };
 }
 
-// Looks up a single opposite-gender approved member by their Sammatham profile code (e.g. SM100001).
+// Looks up a single opposite-gender approved member by their Manasammatham profile code (e.g. SM100001).
 export async function searchByProfileCode(viewer, profileCode) {
   const cleanCode = profileCode.trim().toUpperCase();
   const oppositeGender = getOppositeGender(viewer.gender);
@@ -587,7 +587,7 @@ export async function getProfileViewers(userId, days = 7) {
     count: rows.length,
     viewers: rows.map((r) => ({
       id: null,
-      name: "Sammatham Member",
+      name: "Manasammatham Member",
       district: r.district || "Kerala",
       viewedAt: r.viewed_at,
       masked: true,

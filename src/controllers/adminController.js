@@ -514,7 +514,7 @@ export async function approveMember(req, res) {
     userId: target.id,
     kind: "approval",
     title: "Profile approved",
-    body: "Welcome to Sammatham! Your profile has been approved and is now live.",
+    body: "Welcome to Manasammatham! Your profile has been approved and is now live.",
     link: "/matches",
   });
 

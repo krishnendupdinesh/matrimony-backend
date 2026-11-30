@@ -261,7 +261,7 @@ export async function activateOrderSubscription(orderId, paymentId, webhookEvent
       userId: activatedUserId,
       kind: "subscription",
       title: `${planName} plan activated`,
-      body: `Your ${planName} subscription is now active. Thank you for choosing Sammatham.`,
+      body: `Your ${planName} subscription is now active. Thank you for choosing Manasammatham.`,
       link: "/invoices",
     });
   }
@@ -458,7 +458,7 @@ export async function generateInvoicePdf(userId, orderId) {
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", reject);
 
-    doc.fontSize(20).text("SAMMATHAM MATRIMONY", { align: "left" });
+    doc.fontSize(20).text("MANASAMMATHAM MATRIMONY", { align: "left" });
     doc.fontSize(10).fillColor("#555555").text("Tax Invoice / Receipt");
     doc.moveDown();
 
@@ -490,7 +490,7 @@ export async function generateInvoicePdf(userId, orderId) {
     doc.fontSize(13).text(`Total Paid: INR ${row.amount_inr}`);
     doc.moveDown(2);
 
-    doc.fontSize(9).fillColor("#666666").text("This is a computer-generated invoice from Sammatham.");
+    doc.fontSize(9).fillColor("#666666").text("This is a computer-generated invoice from Manasammatham.");
     doc.end();
   });
 

@@ -13,7 +13,7 @@ import {
 } from "../services/discoveryService.js";
 import { formatZodError, sendError, sendSuccess } from "../utils/response.js";
 
-const preferencesSchema = z.object({
+export const preferencesSchema = z.object({
   ageMin: z.coerce.number().int().min(18).max(75).default(21),
   ageMax: z.coerce.number().int().min(18).max(80).default(35),
   heightMin: z.coerce.number().int().min(100).max(220).default(145),

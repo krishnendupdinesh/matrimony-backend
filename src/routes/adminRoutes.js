@@ -73,6 +73,15 @@ import {
   updateAdminReview,
 } from "../controllers/reviewController.js";
 import {
+  deleteAdminMemberPhoto,
+  patchAdminMemberContact,
+  patchAdminMemberPhotoPrimary,
+  postAdminMemberHoroscope,
+  postAdminMemberIdDocument,
+  postAdminMemberPhotos,
+  putAdminMemberProfile,
+} from "../controllers/adminProfileController.js";
+import {
   requireAdminAuth,
   requireAnyPermission,
   requirePermission,
@@ -123,6 +132,34 @@ router.get(
 router.patch("/members/:id/suspend", requirePermission("profiles.suspend"), suspendMember);
 router.patch("/members/:id/unsuspend", requirePermission("profiles.suspend"), unsuspendMember);
 router.delete("/members/:id", requireSuperAdmin, deleteMember);
+
+// Admin-assisted profile editing & media uploads (permission: profiles.edit)
+router.put("/members/:id/profile", requirePermission("profiles.edit"), putAdminMemberProfile);
+router.patch("/members/:id/contact", requireSuperAdmin, patchAdminMemberContact);
+router.post(
+  "/members/:id/photos",
+  requirePermission("profiles.edit"),
+  photoUpload.array("photos", 5),
+  postAdminMemberPhotos,
+);
+router.delete("/members/:id/photos/:photoId", requirePermission("profiles.edit"), deleteAdminMemberPhoto);
+router.patch(
+  "/members/:id/photos/:photoId/primary",
+  requirePermission("profiles.edit"),
+  patchAdminMemberPhotoPrimary,
+);
+router.post(
+  "/members/:id/horoscope",
+  requirePermission("profiles.edit"),
+  photoUpload.single("horoscope"),
+  postAdminMemberHoroscope,
+);
+router.post(
+  "/members/:id/id-document",
+  requirePermission("profiles.edit"),
+  photoUpload.single("document"),
+  postAdminMemberIdDocument,
+);
 
 // Phone reveal & calling queue / logs
 router.post(

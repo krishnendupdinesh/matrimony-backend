@@ -9,6 +9,25 @@ import { processImageBuffer } from "../utils/image.js";
 
 const MAX_PHOTOS = 5;
 
+// Idempotently ensures staff-edit and horoscope columns exist on profiles at startup.
+export async function ensureProfileStaffSchema() {
+  const statements = [
+    "ALTER TABLE profiles ADD COLUMN edited_by_staff_at TIMESTAMP NULL",
+    "ALTER TABLE profiles ADD COLUMN edited_by_staff_id BIGINT NULL",
+    "ALTER TABLE profiles ADD COLUMN horoscope_url VARCHAR(500) NULL",
+    "ALTER TABLE profiles ADD COLUMN horoscope_public_id VARCHAR(255) NULL",
+  ];
+  for (const sql of statements) {
+    try {
+      await pool.query(sql);
+    } catch (err) {
+      if (err?.code !== "ER_DUP_FIELDNAME") {
+        console.error("Profile staff schema warning:", err?.message || err);
+      }
+    }
+  }
+}
+
 // Loads the signed-in member's complete profile, photos, ID document status, and pending edit requests.
 export async function getOwnProfile(userId) {
   const [[user]] = await pool.query(
@@ -19,7 +38,8 @@ export async function getOwnProfile(userId) {
             p.community, p.sub_community, p.education, p.college, p.occupation, p.employer,
             p.income, p.work_location, p.father_occupation, p.mother_occupation, p.siblings,
             p.family_type, p.family_status, p.star, p.rasi, p.dosham, p.time_of_birth,
-            p.place_of_birth, p.diet, p.smoking, p.drinking, p.about
+            p.place_of_birth, p.diet, p.smoking, p.drinking, p.about,
+            p.edited_by_staff_at, p.horoscope_url
        FROM users u
        LEFT JOIN profiles p ON p.user_id = u.id
       WHERE u.id = ?
@@ -90,6 +110,8 @@ export async function getOwnProfile(userId) {
     smoking: user.smoking || "No",
     drinking: user.drinking || "No",
     about: user.about || "",
+    editedByStaffAt: user.edited_by_staff_at || null,
+    horoscopeUrl: user.horoscope_url || null,
     photos: photos.map((p) => ({
       id: String(p.id),
       url: p.url,
@@ -282,7 +304,7 @@ export async function updateOwnProfile(userId, data) {
 }
 
 // Uploads 1 to 5 additional member photos to Cloudinary while enforcing the 5-photo total limit.
-export async function addMemberPhotos(userId, files) {
+export async function addMemberPhotos(userId, files, { autoApprove = false } = {}) {
   if (!files || files.length === 0) {
     const err = new Error("Please choose at least one photo to upload.");
     err.statusCode = 400;
@@ -333,9 +355,10 @@ export async function addMemberPhotos(userId, files) {
     await conn.beginTransaction();
     for (let i = 0; i < uploaded.length; i++) {
       const isPrimary = !hasPrimary && i === 0;
+      const photoStatus = autoApprove ? "approved" : "pending";
       await conn.query(
-        "INSERT INTO photos (user_id, url, public_id, is_primary, status) VALUES (?, ?, ?, ?, 'pending')",
-        [userId, uploaded[i].url, uploaded[i].publicId, isPrimary],
+        "INSERT INTO photos (user_id, url, public_id, is_primary, status) VALUES (?, ?, ?, ?, ?)",
+        [userId, uploaded[i].url, uploaded[i].publicId, isPrimary, photoStatus],
       );
     }
     await conn.commit();
@@ -407,7 +430,7 @@ export async function setPrimaryPhoto(userId, photoId) {
 }
 
 // Uploads an optional ID document as an authenticated private Cloudinary asset for admin verification.
-export async function uploadIdDocument(userId, file) {
+export async function uploadIdDocument(userId, file, { reviewedBy = null } = {}) {
   if (!file) {
     const err = new Error("Please upload an ID document image.");
     err.statusCode = 400;
@@ -428,10 +451,62 @@ export async function uploadIdDocument(userId, file) {
   }
 
   const { publicId } = await uploadPrivateDocument(cleaned, "sammatham/id-documents");
+  if (reviewedBy) {
+    await pool.query(
+      "INSERT INTO id_documents (user_id, storage_key, status, reviewed_by, reviewed_at) VALUES (?, ?, 'approved', ?, NOW())",
+      [userId, publicId, reviewedBy],
+    );
+    return { status: "approved", message: "ID document uploaded and approved by staff." };
+  }
+
   await pool.query(
     "INSERT INTO id_documents (user_id, storage_key, status) VALUES (?, ?, 'pending')",
     [userId, publicId],
   );
 
   return { status: "pending", message: "ID document uploaded for admin verification." };
+}
+
+// Uploads or replaces a member's horoscope image/chart on Cloudinary and saves the URL on profiles.
+export async function uploadHoroscopeDocument(userId, file) {
+  if (!file) {
+    const err = new Error("Please upload a horoscope image.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  if (!isCloudinaryConfigured()) {
+    const err = new Error("Document storage (Cloudinary) is not configured yet.");
+    err.statusCode = 503;
+    throw err;
+  }
+
+  const cleaned = await processImageBuffer(file.buffer, 1600);
+  if (!cleaned) {
+    const err = new Error("Uploaded file is not a valid image.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const [[existing]] = await pool.query(
+    "SELECT horoscope_public_id FROM profiles WHERE user_id = ? LIMIT 1",
+    [userId],
+  );
+
+  const uploaded = await uploadMemberPhoto(cleaned, "sammatham/horoscopes");
+
+  await pool.query(
+    `INSERT INTO profiles (user_id, horoscope_url, horoscope_public_id)
+     VALUES (?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       horoscope_url = VALUES(horoscope_url),
+       horoscope_public_id = VALUES(horoscope_public_id)`,
+    [userId, uploaded.url, uploaded.publicId],
+  );
+
+  if (existing?.horoscope_public_id) {
+    await deleteCloudinaryImage(existing.horoscope_public_id).catch(() => {});
+  }
+
+  return { horoscopeUrl: uploaded.url };
 }

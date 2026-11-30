@@ -80,6 +80,11 @@ const alters = [
   "ALTER TABLE messages ADD COLUMN seen_at TIMESTAMP NULL",
   // Ad banner placement (hero carousel vs bottom horizontal ad cards).
   "ALTER TABLE banners ADD COLUMN placement ENUM('hero','bottom') NOT NULL DEFAULT 'hero'",
+  // Admin-assisted profile editing & horoscope document support.
+  "ALTER TABLE profiles ADD COLUMN edited_by_staff_at TIMESTAMP NULL",
+  "ALTER TABLE profiles ADD COLUMN edited_by_staff_id BIGINT NULL",
+  "ALTER TABLE profiles ADD COLUMN horoscope_url VARCHAR(500) NULL",
+  "ALTER TABLE profiles ADD COLUMN horoscope_public_id VARCHAR(255) NULL",
 ];
 
 for (const statement of alters) {
